@@ -113,7 +113,11 @@ public static class NetworkingPatches
     /// <summary>Vanilla-encode 105 bytes + append extension chunk; stores the full buffer on SteamManager.</summary>
     static byte[] BuildStartPacket(SteamManager sm)
     {
-        byte[] ext = Bwf.EncodeExtrasPacket(ExtrasFromConnectedPlayers());
+        List<Bwf.ExtraPlayer> extras = Bwf.FakeTestMode
+            ? new List<Bwf.ExtraPlayer>(Bwf.Extras.Values)
+            : ExtrasFromConnectedPlayers();
+
+        byte[] ext = Bwf.EncodeExtrasPacket(extras);
 
         byte[] buffer = new byte[Bwf.VanillaPacketSize + (ext?.Length ?? 0)];
         NetworkTools.EncodeStartRequest(ref buffer, SteamManager.startParameters);
@@ -125,11 +129,12 @@ public static class NetworkingPatches
     [HarmonyPatch(typeof(SteamManager), nameof(SteamManager.HostGame))]
     static class HostGame_Patch
     {
-        static bool Prefix(SteamManager sm, PlayerInit hostPlayer)
+        static bool Prefix(SteamManager __instance, PlayerInit hostPlayer)
         {
-            sm.currentLobby.SetData("LFM", "0");
-            sm.currentLobby.SetFriendsOnly();
-            sm.currentLobby.SetJoinable(b: false);
+            SteamManager sm = __instance;
+            __instance.currentLobby.SetData("LFM", "0");
+            __instance.currentLobby.SetFriendsOnly();
+            __instance.currentLobby.SetJoinable(b: false);
 
             var sp = default(StartRequestPacket);
             ushort seq = (ushort)Bwf.F(typeof(SteamManager), "nextStartGameSeq").GetValue(sm);
@@ -138,16 +143,16 @@ public static class NetworkingPatches
             sp.nrOfAbilites = (byte)Settings.Get().NumberOfAbilities;
             sp.currentLevel = GameSession.CurrentLevel();
             sp.seed = (uint)Environment.TickCount;
-            sp.nrOfPlayers = (byte)(sm.connectedPlayers.Count + 1);
+            sp.nrOfPlayers = (byte)(__instance.connectedPlayers.Count + 1);
             sp.p1_id = SteamClient.SteamId.Value;
             sp.p1_team = (byte)hostPlayer.team;
             sp.p1_color = (byte)hostPlayer.color;
             sp.p1_ability1 = (byte)hostPlayer.ability0;
             sp.p1_ability2 = (byte)hostPlayer.ability1;
             sp.p1_ability3 = (byte)hostPlayer.ability2;
-            for (int i = 0; i < sm.connectedPlayers.Count; i++)
+            for (int i = 0; i < __instance.connectedPlayers.Count; i++)
             {
-                SetConnectionSlots(ref sp, i, sm.connectedPlayers[i]);
+                SetConnectionSlots(ref sp, i, __instance.connectedPlayers[i]);
             }
 
             SteamManager.startParameters = sp;
@@ -155,9 +160,9 @@ public static class NetworkingPatches
             object dlc = Bwf.Get(sm, typeof(SteamManager), "dlc");
             bool hasDlc = (bool)Bwf.M(dlc.GetType(), "HasDLC").Invoke(dlc, null);
             byte b = (byte)(hasDlc ? 1 : 0);
-            for (int j = 0; j < sm.connectedPlayers.Count; j++)
+            for (int j = 0; j < __instance.connectedPlayers.Count; j++)
             {
-                if (sm.connectedPlayers[j].ownsFullGame)
+                if (__instance.connectedPlayers[j].ownsFullGame)
                     b = (byte)(b | (1 << j + 1));
             }
             sp.isDemoMask = b;
@@ -169,7 +174,7 @@ public static class NetworkingPatches
             object[] replayArgs = { encodedForReplay, SteamManager.startParameters };
             Bwf.M(typeof(SteamManager), "EncodeCurrentStartParameters_forReplay").Invoke(sm, replayArgs);
 
-            foreach (SteamConnection conn in sm.connectedPlayers)
+            foreach (SteamConnection conn in __instance.connectedPlayers)
                 conn.Connection.SendMessage(data);
 
             Bwf.IsHost = true;
@@ -212,12 +217,15 @@ public static class NetworkingPatches
     [HarmonyPatch(typeof(SteamManager), nameof(SteamManager.HostNextLevel))]
     static class HostNextLevel_Patch
     {
-        static bool Prefix(SteamManager sm, Player hostPlayer, NamedSpriteList abilityIcons)
+        static bool Prefix(SteamManager __instance, Player hostPlayer, NamedSpriteList abilityIcons)
         {
+            SteamManager sm = __instance;
             StartRequestPacket sp = SteamManager.startParameters;
             sp.frameBufferSize = (byte)Host.CurrentDelayBufferSize;
             sp.seed = (uint)Environment.TickCount;
-            sp.nrOfPlayers = (byte)(sm.connectedPlayers.Count + 1);
+            sp.nrOfPlayers = Bwf.FakeTestMode
+                ? (byte)(Bwf.Extras.Count + 1)
+                : (byte)(__instance.connectedPlayers.Count + 1);
             sp.currentLevel = GameSession.CurrentLevel();
 
             List<Player> list = PlayerHandler.Get().PlayerList();
@@ -229,11 +237,11 @@ public static class NetworkingPatches
                 }
                 else
                 {
-                    for (int j = 0; j < sm.connectedPlayers.Count; j++)
+                    for (int j = 0; j < __instance.connectedPlayers.Count; j++)
                     {
-                        if ((ulong)list[i].steamId == (ulong)sm.connectedPlayers[j].id)
+                        if ((ulong)list[i].steamId == (ulong)__instance.connectedPlayers[j].id)
                         {
-                            SetRemoteAbilities(ref sp, list[i].Id, sm.connectedPlayers[j]);
+                            SetRemoteAbilities(ref sp, list[i].Id, __instance.connectedPlayers[j]);
                             break;
                         }
                     }
@@ -247,8 +255,8 @@ public static class NetworkingPatches
             object[] replayArgs = { encodedForReplay, SteamManager.startParameters };
             Bwf.M(typeof(SteamManager), "EncodeCurrentStartParameters_forReplay").Invoke(sm, replayArgs);
 
-            for (int k = 0; k < sm.connectedPlayers.Count; k++)
-                sm.connectedPlayers[k].Connection.SendMessage(data);
+            for (int k = 0; k < __instance.connectedPlayers.Count; k++)
+                __instance.connectedPlayers[k].Connection.SendMessage(data);
 
             Bwf.Info($"HostNextLevel: serving {sp.nrOfPlayers} players");
             return false; // skip vanilla
@@ -294,8 +302,11 @@ public static class NetworkingPatches
     [HarmonyPatch(typeof(SteamManager), "InitNetworkClient")]
     static class InitNetworkClient_Patch
     {
-        static bool Prefix(SteamManager sm)
+        static bool Prefix(SteamManager __instance)
         {
+            SteamManager sm = __instance;
+            if (sm.networkClient == null)
+                sm.networkClient = UnityEngine.Object.FindObjectOfType<Host>();
             StartRequestPacket sp = SteamManager.startParameters;
             int localPlayerId = 0;
             if (sp.p1_id == SteamClient.SteamId.Value) localPlayerId = 1;
@@ -312,27 +323,27 @@ public static class NetworkingPatches
             }
 
             var list = new List<Client>();
-            for (int i = 0; i < sm.connectedPlayers.Count; i++)
+            for (int i = 0; i < __instance.connectedPlayers.Count; i++)
             {
-                if (sm.connectedPlayers[i].id.Value == sp.p1_id && sp.nrOfPlayers >= 1)
-                    list.Add(new Client(1, sm.connectedPlayers[i]));
-                else if (sm.connectedPlayers[i].id.Value == sp.p2_id && sp.nrOfPlayers >= 2)
-                    list.Add(new Client(2, sm.connectedPlayers[i]));
-                else if (sm.connectedPlayers[i].id.Value == sp.p3_id && sp.nrOfPlayers >= 3)
-                    list.Add(new Client(3, sm.connectedPlayers[i]));
-                else if (sm.connectedPlayers[i].id.Value == sp.p4_id && sp.nrOfPlayers >= 4)
-                    list.Add(new Client(4, sm.connectedPlayers[i]));
+                if (__instance.connectedPlayers[i].id.Value == sp.p1_id && sp.nrOfPlayers >= 1)
+                    list.Add(new Client(1, __instance.connectedPlayers[i]));
+                else if (__instance.connectedPlayers[i].id.Value == sp.p2_id && sp.nrOfPlayers >= 2)
+                    list.Add(new Client(2, __instance.connectedPlayers[i]));
+                else if (__instance.connectedPlayers[i].id.Value == sp.p3_id && sp.nrOfPlayers >= 3)
+                    list.Add(new Client(3, __instance.connectedPlayers[i]));
+                else if (__instance.connectedPlayers[i].id.Value == sp.p4_id && sp.nrOfPlayers >= 4)
+                    list.Add(new Client(4, __instance.connectedPlayers[i]));
                 else
                 {
                     Bwf.ExtraPlayer extra = Bwf.Extras.Values
-                        .FirstOrDefault(x => sp.nrOfPlayers >= x.Slot && x.SteamId == sm.connectedPlayers[i].id.Value);
+                        .FirstOrDefault(x => sp.nrOfPlayers >= x.Slot && x.SteamId == __instance.connectedPlayers[i].id.Value);
                     if (extra != null)
-                        list.Add(new Client(extra.Slot, sm.connectedPlayers[i]));
+                        list.Add(new Client(extra.Slot, __instance.connectedPlayers[i]));
                 }
             }
 
-            sm.networkClient.Init(list, localPlayerId, sp.currentLevel, sm.startFrameBuffer, sm.checkForDesyncs);
-            SteamManager.networkClientHandle = sm.networkClient;
+            __instance.networkClient.Init(list, localPlayerId, sp.currentLevel, __instance.startFrameBuffer, __instance.checkForDesyncs);
+            SteamManager.networkClientHandle = __instance.networkClient;
             if (localPlayerId > 4)
                 Bwf.Info($"this client sits in extension slot {localPlayerId}");
             return false; // skip vanilla

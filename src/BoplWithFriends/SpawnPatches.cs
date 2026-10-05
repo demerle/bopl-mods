@@ -19,28 +19,28 @@ public static class SpawnPatches
     [HarmonyPatch(typeof(GameSessionHandler), "SpawnPlayers")]
     static class SpawnPlayers_Patch
     {
-        static bool Prefix(GameSessionHandler gsh)
+        static bool Prefix(GameSessionHandler __instance)
         {
             List<Player> list = PlayerHandler.Get().PlayerList();
 
-            SlimeController PlayerPrefab = (SlimeController)Bwf.Get(gsh, typeof(GameSessionHandler), "PlayerPrefab");
-            List<GameObject> AbilityReadyIndicatorPrefabs = (List<GameObject>)Bwf.Get(gsh, typeof(GameSessionHandler), "AbilityReadyIndicators");
-            InputUpdater InputUpdaterPrefab = (InputUpdater)Bwf.Get(gsh, typeof(GameSessionHandler), "InputUpdaterPrefab");
-            GameObject playerSpawnsRoot = (GameObject)Bwf.Get(gsh, typeof(GameSessionHandler), "playerSpawnsRoot");
-            TeamColors teamColors = (TeamColors)Bwf.Get(gsh, typeof(GameSessionHandler), "teamColors");
-            Vec2[] teamSpawns = (Vec2[])Bwf.Get(gsh, typeof(GameSessionHandler), "teamSpawns");
-            Fix teammateSpawnSpacing = (Fix)Bwf.Get(gsh, typeof(GameSessionHandler), "teammateSpawnSpacing");
+            SlimeController PlayerPrefab = (SlimeController)Bwf.Get(__instance, typeof(GameSessionHandler), "PlayerPrefab");
+            List<GameObject> AbilityReadyIndicatorPrefabs = (List<GameObject>)Bwf.Get(__instance, typeof(GameSessionHandler), "AbilityReadyIndicators");
+            InputUpdater InputUpdaterPrefab = (InputUpdater)Bwf.Get(__instance, typeof(GameSessionHandler), "InputUpdaterPrefab");
+            GameObject playerSpawnsRoot = (GameObject)Bwf.Get(__instance, typeof(GameSessionHandler), "playerSpawnsRoot");
+            TeamColors teamColors = (TeamColors)Bwf.Get(__instance, typeof(GameSessionHandler), "teamColors");
+            Vec2[] teamSpawns = (Vec2[])Bwf.Get(__instance, typeof(GameSessionHandler), "teamSpawns");
+            Fix teammateSpawnSpacing = (Fix)Bwf.Get(__instance, typeof(GameSessionHandler), "teammateSpawnSpacing");
 
             var slimeControllers = new SlimeController[list.Count];
-            Bwf.Set(gsh, typeof(GameSessionHandler), "slimeControllers", slimeControllers);
+            Bwf.Set(__instance, typeof(GameSessionHandler), "slimeControllers", slimeControllers);
 
-            Bwf.Set(gsh, typeof(GameSessionHandler), "gameInProgress", true);
+            Bwf.Set(__instance, typeof(GameSessionHandler), "gameInProgress", true);
 
             int[] teamOrder; // teams in first-appearance order (same as vanilla DifferentTeams)
             try
             {
                 teamOrder = (int[])Bwf.M(typeof(GameSessionHandler), "DifferentTeams")
-                    .Invoke(gsh, null);
+                    .Invoke(__instance, null);
             }
             catch (Exception e)
             {
@@ -119,7 +119,7 @@ public static class SpawnPatches
                 }
                 slimeControllers[i].AbilityReadyIndicators = indicators;
 
-                Bwf.Set(gsh, typeof(GameSessionHandler), "gameOver", false);
+                Bwf.Set(__instance, typeof(GameSessionHandler), "gameOver", false);
 
                 if (list[i].IsLocalPlayer)
                 {

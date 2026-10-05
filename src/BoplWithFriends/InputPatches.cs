@@ -23,18 +23,18 @@ public static class InputPatches
     [HarmonyPatch(typeof(Host), "ProcessNetworkPackets")]
     static class Host_ProcessNetworkPackets_Patch
     {
-        static bool Prefix(Host host)
+        static bool Prefix(Host __instance)
         {
-            List<Client> clients = (List<Client>)Bwf.Get(host, typeof(Host), "clients");
-            TimedInputPacket[] inputHistory = (TimedInputPacket[])Bwf.Get(host, typeof(Host), "inputHistory");
-            bool adaptive = host.AdaptiveInputDelayBuffer;
-            uint localPacketsSent = host.inputPacketsSent;
-            int localPlayerId = (int)Bwf.Get(host, typeof(Host), "localPlayerId");
-            var InputBuffer = (Queue<InputPacketQuad>)Bwf.Get(host, typeof(Host), "InputBuffer");
-            var sentPacketHistory = (Queue<InputPacket>)Bwf.Get(host, typeof(Host), "sentPacketHistory");
-            int UpdatesPlacedInDelayBuffer = (int)Bwf.Get(host, typeof(Host), "UpdatesPlacedInDelayBuffer");
+            List<Client> clients = (List<Client>)Bwf.Get(__instance, typeof(Host), "clients");
+            TimedInputPacket[] inputHistory = (TimedInputPacket[])Bwf.Get(__instance, typeof(Host), "inputHistory");
+            bool adaptive = __instance.AdaptiveInputDelayBuffer;
+            uint localPacketsSent = __instance.inputPacketsSent;
+            int localPlayerId = (int)Bwf.Get(__instance, typeof(Host), "localPlayerId");
+            var InputBuffer = (Queue<InputPacketQuad>)Bwf.Get(__instance, typeof(Host), "InputBuffer");
+            var sentPacketHistory = (Queue<InputPacket>)Bwf.Get(__instance, typeof(Host), "sentPacketHistory");
+            int UpdatesPlacedInDelayBuffer = (int)Bwf.Get(__instance, typeof(Host), "UpdatesPlacedInDelayBuffer");
             int delayBufferSize = (int)Bwf.Get(typeof(Host), "delayBufferSize");
-            bool allClientsSynced = (bool)Bwf.Get(host, typeof(Host), "allClientsSynced");
+            bool allClientsSynced = (bool)Bwf.Get(__instance, typeof(Host), "allClientsSynced");
 
             if (clients.Count == 0)
             {
@@ -64,7 +64,7 @@ public static class InputPatches
             }
             if (!allClientsSynced)
             {
-                PersistState(host, allClientsSynced);
+                PersistState(__instance, allClientsSynced);
                 return false;
             }
 
@@ -114,7 +114,7 @@ public static class InputPatches
                 case 4: item.p4 = inputPacket2; break;
                 }
                 InputBuffer.Enqueue(item);
-                Bwf.Set(host, typeof(Host), "UpdatesPlacedInDelayBuffer", UpdatesPlacedInDelayBuffer + 1);
+                Bwf.Set(__instance, typeof(Host), "UpdatesPlacedInDelayBuffer", UpdatesPlacedInDelayBuffer + 1);
             }
             try
             {
@@ -132,7 +132,7 @@ public static class InputPatches
                 GameSessionHandler.EndGameImmediately();
             }
 
-            PersistState(host, allClientsSynced);
+            PersistState(__instance, allClientsSynced);
             return false;
         }
 
@@ -143,9 +143,9 @@ public static class InputPatches
                 q.Dequeue();
         }
 
-        static void PersistState(Host host, bool allClientsSynced)
+        static void PersistState(Host __instance, bool allClientsSynced)
         {
-            Bwf.Set(host, typeof(Host), "allClientsSynced", allClientsSynced);
+            Bwf.Set(__instance, typeof(Host), "allClientsSynced", allClientsSynced);
         }
     }
 

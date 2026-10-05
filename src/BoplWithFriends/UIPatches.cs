@@ -81,14 +81,14 @@ public static class UIPatches
     [HarmonyPatch(typeof(CSBox_online), nameof(CSBox_online.Init))]
     static class CSBox_Init_TeamAssign_Patch
     {
-        static bool Prefix(CSBox_online self, SteamConnection targetPlayer)
+        static bool Prefix(CSBox_online __instance, SteamConnection targetPlayer)
         {
-            TeamColors teams = (TeamColors)Bwf.Get(self, typeof(CSBox_online), "teamColors");
+            TeamColors teams = (TeamColors)Bwf.Get(__instance, typeof(CSBox_online), "teamColors");
             if (teams == null)
                 return true;
 
-            self.connectedPlayer = targetPlayer;
-            try { Bwf.Set(self, typeof(CSBox_online), "choosingTextIsVisible", true); } catch { }
+            __instance.connectedPlayer = targetPlayer;
+            try { Bwf.Set(__instance, typeof(CSBox_online), "choosingTextIsVisible", true); } catch { }
 
             if (SteamManager.instance.currentLobby.IsOwnedBy(targetPlayer.id))
             {
@@ -111,13 +111,13 @@ public static class UIPatches
             }
 
             if (Settings.Get().Hide == 0)
-                self.playerNameText.text = targetPlayer.steamName;
+                __instance.playerNameText.text = targetPlayer.steamName;
             else
-                self.playerNameText.text = string.Empty;
+                __instance.playerNameText.text = string.Empty;
 
-            Bwf.Set(self, typeof(CSBox_online), "isVisible", true);
-            var choosingText = (AnimateInOutUI)Bwf.Get(self, typeof(CSBox_online), "choosingText");
-            var animateInOut = (AnimateInOutUI)Bwf.Get(self, typeof(CSBox_online), "animateInOut");
+            Bwf.Set(__instance, typeof(CSBox_online), "isVisible", true);
+            var choosingText = (AnimateInOutUI)Bwf.Get(__instance, typeof(CSBox_online), "choosingText");
+            var animateInOut = (AnimateInOutUI)Bwf.Get(__instance, typeof(CSBox_online), "animateInOut");
             choosingText?.AnimateIn();
             animateInOut?.AnimateIn();
             return false;
@@ -129,11 +129,11 @@ public static class UIPatches
     [HarmonyPatch(typeof(CharacterSelectHandler_online), "Awake")]
     static class CharSelect_Awake_CloneBoxes_Patch
     {
-        static void Postfix(CharacterSelectHandler_online self)
+        static void Postfix(CharacterSelectHandler_online __instance)
         {
             int targetCount = Bwf.MaxPlayers - 1; // remotes
-            CSBox_online[] boxes = self.networkPlayerBoxes;
-            if (boxes == null || boxes.Length == 0 || self.loadingCircles == null || boxes.Length >= targetCount)
+            CSBox_online[] boxes = __instance.networkPlayerBoxes;
+            if (boxes == null || boxes.Length == 0 || __instance.loadingCircles == null || boxes.Length >= targetCount)
                 return;
 
             CSBox_online orig = boxes[0];
@@ -151,7 +151,7 @@ public static class UIPatches
 
             float scale = Mathf.Clamp01(4f / targetCount);
             var newBoxes = new List<CSBox_online>(boxes);
-            var newCircles = new List<Image>(self.loadingCircles);
+            var newCircles = new List<Image>(__instance.loadingCircles);
 
             for (int i = boxes.Length; i < targetCount; i++)
             {
@@ -163,31 +163,31 @@ public static class UIPatches
                 Bwf.Info($"cloned remote box #{i + 1} from '{orig.name}'");
 
                 // keep loadingCircles parallel to networkPlayerBoxes
-                if (i < self.loadingCircles.Length)
+                if (i < __instance.loadingCircles.Length)
                 {
-                    newCircles.Add(self.loadingCircles[i % self.loadingCircles.Length]);
+                    newCircles.Add(__instance.loadingCircles[i % __instance.loadingCircles.Length]);
                 }
                 else
                 {
-                    Image circle = self.loadingCircles[0];
+                    Image circle = __instance.loadingCircles[0];
                     GameObject circleClone = UnityEngine.Object.Instantiate(circle.gameObject, circle.transform.parent, worldPositionStays: false);
                     circleClone.GetComponent<Image>().enabled = false;
                     newCircles.Add(circleClone.GetComponent<Image>());
                 }
             }
 
-            self.networkPlayerBoxes = newBoxes.ToArray();
-            self.loadingCircles = newCircles.ToArray();
+            __instance.networkPlayerBoxes = newBoxes.ToArray();
+            __instance.loadingCircles = newCircles.ToArray();
             // original boxes match the clone scale for a uniform row
-            foreach (CSBox_online b in self.networkPlayerBoxes)
+            foreach (CSBox_online b in __instance.networkPlayerBoxes)
                 b.transform.localScale = Vector3.one * scale;
 
-            LayoutBoxes(self);
+            LayoutBoxes(__instance);
         }
 
-        static void LayoutBoxes(CharacterSelectHandler_online self)
+        static void LayoutBoxes(CharacterSelectHandler_online __instance)
         {
-            CSBox_online[] boxes = self.networkPlayerBoxes;
+            CSBox_online[] boxes = __instance.networkPlayerBoxes;
             int n = boxes.Length;
             if (n < 2)
                 return;
@@ -223,27 +223,27 @@ public static class UIPatches
     [HarmonyPatch(typeof(HandleAbilitySelectUI), "Awake")]
     static class HandleAbilitySelect_Awake_SeparationCache_Patch
     {
-        static void Postfix(HandleAbilitySelectUI self)
+        static void Postfix(HandleAbilitySelectUI __instance)
         {
-            baseSeparation = (float)Bwf.Get(self, typeof(HandleAbilitySelectUI), "Separation");
+            baseSeparation = (float)Bwf.Get(__instance, typeof(HandleAbilitySelectUI), "Separation");
         }
     }
 
     [HarmonyPatch(typeof(HandleAbilitySelectUI), "Init")]
     static class HandleAbilitySelect_Init_FitRow_Patch
     {
-        static void Prefix(HandleAbilitySelectUI self)
+        static void Prefix(HandleAbilitySelectUI __instance)
         {
             int n = PlayerHandler.Get().NumberOfPlayers();
             if (n <= 1)
                 return;
             if (baseSeparation <= 0)
-                baseSeparation = (float)Bwf.Get(self, typeof(HandleAbilitySelectUI), "Separation");
+                baseSeparation = (float)Bwf.Get(__instance, typeof(HandleAbilitySelectUI), "Separation");
             if (n <= 4)
                 return; // vanilla behavior
 
             float shrink = 3f / (n - 1);              // keep total row width == vanilla 4-player width
-            Bwf.Set(self, typeof(HandleAbilitySelectUI), "Separation", baseSeparation * shrink);
+            Bwf.Set(__instance, typeof(HandleAbilitySelectUI), "Separation", baseSeparation * shrink);
             Bwf.Info($"ability select: {n} players, separation {baseSeparation * shrink:F2} (base {baseSeparation:F2})");
         }
     }
@@ -251,14 +251,14 @@ public static class UIPatches
     [HarmonyPatch(typeof(HandleAbilitySelectUI), "Init")]
     static class HandleAbilitySelect_Init_ScaleCircles_Patch
     {
-        static void Postfix(HandleAbilitySelectUI self)
+        static void Postfix(HandleAbilitySelectUI __instance)
         {
             int n = PlayerHandler.Get().NumberOfPlayers();
             if (n <= 4)
                 return;
             // scale each circle proportionally so they don't overlap once spacing shrinks
             float scale = Mathf.Sqrt(3f / (n - 1));
-            var selectors = (AbilitySelectCircle[])Bwf.Get(self, typeof(HandleAbilitySelectUI), "Selectors");
+            var selectors = (AbilitySelectCircle[])Bwf.Get(__instance, typeof(HandleAbilitySelectUI), "Selectors");
             if (selectors == null)
                 return;
             foreach (AbilitySelectCircle sel in selectors)

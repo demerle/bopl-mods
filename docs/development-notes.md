@@ -96,6 +96,29 @@ UI additions (v0.1.1):
   box's rect size/anchors/scale to the BepInEx log on entering the char-select scene — tune
   LayoutBoxes() constants from those numbers after a live test.
 
+v0.2.0 — join fix + in-game UI + solo test harness:
+- **Critical fix**: Harmony prefixes must use `__instance` (or the original method's arg names)
+  for instance injection. A parameter literally named `host`/`self`/`sm`/`gsh` crashes IL emit
+  (`Parameter "X" not found`) and `Harmony.PatchAll` ABORTS at the first failing class — the
+  lobby-capacity patch never applied, so Steam stayed at 4 players. Verify green-light by grepping
+  the host log for `patched class <Name>` (one per patch class) and `lobby capacity 4 -> N`.
+- Per-class patching (Plugin.PatchEverythingIndividually): try/catch each `[HarmonyPatch]` class,
+  log applied/failed, so one bad class can't disable the rest.
+- Teams/colors >4: confirmed handled — TeamColors SO expansion + TeamSelector cycling +
+  CSBox auto-assign fix + SpawnPlayers waves. v0.2.0 adds PlayerColors/ColorPool expansion
+  (material clones, hue-shift on _Color/_BaseColor/_ShadowColor).
+- SteamFrame HUD (lobby avatar squares + spinner circles) cloned to MaxPlayers-1 — vanilla sized
+  3 squares / Image[3] circles and would crash for 4+ remotes.
+- In-game UI: MainMenu overlay (label + cycle button + test button); F7 cycles 4/8/16,
+  F8 launches the fake lobby. Toggling while a lobby is open calls LeaveLobby (recreates with
+  the new capacity — Steam capacity is fixed per lobby).
+- Solo test mode (`TestMode.StartFakeGame`, FakeTestMode flag): builds a fake N-player
+  StartRequestPacket + Extras table on ONE client, runs the REAL pipeline (InitNetworkClient with
+  no peers -> syncs immediately, ticks on forwarded quads; extras get default/idle inputs).
+  BuildStartPacket reads extras from Bwf.Extras while FakeTestMode; HostNextLevel handles it too.
+  Real online resets FakeTestMode (HostGame patch sets it false).
+  Requirements: be in the ONLINE char-select screen (selfRef exists).
+
 ## DO / DON'T (verified)
 
 - TBD — add each verified in-game behavior here.

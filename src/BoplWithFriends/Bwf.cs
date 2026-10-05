@@ -41,6 +41,9 @@ public static class Bwf
     /// <summary>True while the local client owns the lobby (acting server).</summary>
     public static bool IsHost;
 
+    /// <summary>Solo test mode: fake lobby run on a single client (extras come from the fake packet).</summary>
+    public static bool FakeTestMode;
+
     public static void ResetExtras()
     {
         Extras.Clear();
