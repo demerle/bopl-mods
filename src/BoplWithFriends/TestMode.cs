@@ -72,24 +72,39 @@ public static class TestMode
     public static void OnUpdate()
     {
         UpdateToast();
+        KeyboardProbe();
 
         var kb = Keyboard.current;
         if (kb == null)
-        {
-            if (!warnedNoKeyboard)
-            {
-                warnedNoKeyboard = true;
-                Bwf.Info("Keyboard.current is null — F7/F8 hotkeys unavailable, use the main-menu buttons");
-            }
-            return;
-        }
+            return; // probe logs the diagnosis
         if (kb.f7Key.wasPressedThisFrame)
             CycleMaxPlayers();
         if (kb.f8Key.wasPressedThisFrame)
             StartFakeGame(Bwf.MaxPlayers);
     }
 
-    static bool warnedNoKeyboard;
+    /// <summary>Logs the keyboard state while in menus so F8 failures are diagnosable.</summary>
+    static void KeyboardProbe()
+    {
+        if (!GameSession.inMenus)
+            return;
+        if (Time.realtimeSinceStartup < nextProbe)
+            return;
+        nextProbe = Time.realtimeSinceStartup + 1f;
+
+        var kb = Keyboard.current;
+        string state = kb == null
+            ? "Keyboard.current=NULL"
+            : $"current={kb.displayName ?? kb.name} enabled={kb.enabled} anyKey={kb.anyKey.wasPressedThisFrame} devices={UnityEngine.InputSystem.InputSystem.devices.Count(d => d is UnityEngine.InputSystem.Keyboard)}";
+        if (state != lastProbeState)
+        {
+            lastProbeState = state;
+            Bwf.Info($"keyboard probe: {state}");
+        }
+    }
+
+    static float nextProbe;
+    static string lastProbeState = "";
 
     public static void CycleMaxPlayers()
     {
@@ -240,9 +255,52 @@ public static class TestMode
         }
 
     static void MakeLabelChild(RectTransform parent, string suffix, int fontSize)
-        {
+    {
         MakeLabel(parent, Vector2.zero, Vector2.one, TextAnchor.MiddleCenter, fontSize, Color.white, suffix, suffix);
+    }
+
+    // ----------------------------------------------------------------- char-select test button
+
+    static GameObject testButtonRoot;
+
+    [HarmonyPatch(typeof(CharacterSelectHandler_online), "Awake")]
+    static class CharSelect_TestButton_Patch
+    {
+        static void Postfix(CharacterSelectHandler_online __instance)
+        {
+            if (Bwf.MaxPlayers <= 4)
+                return;
+
+            // Unity null-check: the previous scene's button is destroyed on scene change
+            if (testButtonRoot != null)
+                return;
+
+            try
+            {
+                Canvas canvas = __instance.transform.root.GetComponentInChildren<Canvas>();
+                Transform parent = canvas != null ? canvas.transform : __instance.transform.parent;
+
+                GameObject go = new GameObject("BWF_TestButton_CharSelect", typeof(RectTransform), typeof(Image), typeof(Button));
+                RectTransform rt = go.GetComponent<RectTransform>();
+                rt.SetParent(parent, worldPositionStays: false);
+                rt.anchorMin = new Vector2(0.43f, 0.01f);
+                rt.anchorMax = new Vector2(0.57f, 0.055f);
+                rt.offsetMin = Vector2.zero;
+                rt.offsetMax = Vector2.zero;
+                go.GetComponent<Image>().color = new Color(0.6f, 0.3f, 0.35f, 0.9f);
+                go.GetComponent<Button>().onClick.AddListener(() => StartFakeGame(Bwf.MaxPlayers));
+                MakeLabel(rt, Vector2.zero, Vector2.one, TextAnchor.MiddleCenter, 30,
+                    Color.white, $"BWF TEST ({Bwf.MaxPlayers})", "charselect");
+
+                testButtonRoot = go;
+                Bwf.Info("char-select test button created");
+            }
+            catch (Exception e)
+            {
+                Bwf.Error($"char-select test button failed: {e}");
+            }
         }
+    }
 
     // ----------------------------------------------------------------- main menu UI
 
@@ -318,6 +376,5 @@ public static class TestMode
             overlayRoot = overlay;
             Bwf.Info("MainMenu overlay built (cycle MaxPlayers / test fake lobby)");
         }
-
     }
 }

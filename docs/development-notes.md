@@ -128,6 +128,14 @@ UI tuning notes (v0.2.1 runtime findings):
   toast explains it.
 - build.sh deploys to ALL r2modman profiles (yargen was silently missed in 0.2.0).
 
+README note (user expectation):
+- On the online char-select screen, cloned remote boxes stay EMPTY/INVISIBLE until a real remote
+  joins or a fake-lobby test runs. "No visible change" there is expected — the fake-lobby test
+  (on-screen BWF TEST button on that screen, or F8) is the way to SEE >4 players without friends.
+- Keyboard probe: TestMode logs `keyboard probe: ...` once/sec while in menus when the state
+  changes (Keyboard.current, enabled, anyKey activity, device count) — data for diagnosing dead
+  F8. Buttons are the reliable input path.
+
 ## DO / DON'T (verified)
 
 - TBD — add each verified in-game behavior here.
