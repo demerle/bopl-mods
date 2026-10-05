@@ -119,6 +119,15 @@ v0.2.0 — join fix + in-game UI + solo test harness:
   Real online resets FakeTestMode (HostGame patch sets it false).
   Requirements: be in the ONLINE char-select screen (selfRef exists).
 
+UI tuning notes (v0.2.1 runtime findings):
+- 4+ MainMenu components exist per scene → overlays must dedupe (overlayRoot static + Unity
+  destroyed-object null-check handles scene reloads).
+- Log-only messages are useless for UX: TestMode now has an on-screen toast (ScreenSpaceOverlay
+  canvas, DontDestroyOnLoad, auto-hide).
+- Fake-lobby precondition: user must be ON the online char-select screen (selfRef non-null);
+  toast explains it.
+- build.sh deploys to ALL r2modman profiles (yargen was silently missed in 0.2.0).
+
 ## DO / DON'T (verified)
 
 - TBD — add each verified in-game behavior here.
