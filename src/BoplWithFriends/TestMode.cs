@@ -217,7 +217,7 @@ public static class TestMode
 
             SteamManager.startParameters = sp;
             Bwf.Info($"FAKE LOBBY: {players} players (icon {icon}, teamPalette {teamPalette}, colorPalette {colorPalette})");
-            Toast($"BWF test: spawning {players} players — when the ability screen opens pick/close YOUR circle and the round starts", 10f);
+            Toast($"BWF test: {players} players staged. On the ability screen: pick your abilities, press START (jump) to begin the round", 12f);
 
             CharacterSelectHandler_online.ForceStartGame();
         }
