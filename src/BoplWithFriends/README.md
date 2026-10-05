@@ -13,11 +13,12 @@ Raises Bopl Battle's 4-player online limit — same idea as the ROUNDS mod
 
 ## Config
 
-`Bopl Battle/BepInEx/config/com.deeroot.boplwithfriends.cfg`:
+Use the "BWF Players" overlay on the main menu (cycle button) — it edits
+`Bopl Battle/BepInEx/config/com.deeroot.boplwithfriends.cfg` (key `MaxPlayers`, 2–16, host value wins).
 
-| Key        | Default | Description                       |
-| ---------- | ------- | --------------------------------- |
-| MaxPlayers | 8       | Lobby capacity (2–16). Host value wins. |
+Note: on the online character-select screen, the cloned remote boxes stay blank until
+a real remote joins or the fake-lobby test runs (the on-screen "BWF TEST" button on that
+screen, or F8). "No visible change" there is expected, not a failure.
 
 ## Install
 
