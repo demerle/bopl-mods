@@ -75,12 +75,21 @@ public static class TestMode
 
         var kb = Keyboard.current;
         if (kb == null)
+        {
+            if (!warnedNoKeyboard)
+            {
+                warnedNoKeyboard = true;
+                Bwf.Info("Keyboard.current is null — F7/F8 hotkeys unavailable, use the main-menu buttons");
+            }
             return;
+        }
         if (kb.f7Key.wasPressedThisFrame)
             CycleMaxPlayers();
         if (kb.f8Key.wasPressedThisFrame)
             StartFakeGame(Bwf.MaxPlayers);
     }
+
+    static bool warnedNoKeyboard;
 
     public static void CycleMaxPlayers()
     {
@@ -96,6 +105,7 @@ public static class TestMode
         players = Math.Clamp(players, 2, ModInfo.HARD_MAX_PLAYERS);
         Bwf.MaxPlayersConfig.Value = players;
         Bwf.Info($"MaxPlayers set to {players}");
+        Toast($"MaxPlayers set to {players}", 3f);
         if (Bwf.MaxPlayers > 4)
             Plugin.RaiseCaps();
 
@@ -241,9 +251,8 @@ public static class TestMode
     {
         static void Postfix(MainMenu __instance)
         {
-            if (Bwf.MaxPlayers <= 4)
-                return; // vanilla mode: nothing to show
-
+            // Always show the overlay — the cycle button is how you pick 4/8/16 in the
+            // first place (skipping at 4 made the UI impossible to reach from vanilla).
             try
             {
                 // Unity null-check: destroyed overlays from the previous scene are == null
