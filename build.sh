@@ -36,9 +36,11 @@ if [[ -d "$GAME_PLUGINS" ]]; then
   echo "== copied to $GAME_PLUGINS (restart the game; watch BepInEx/LogOutput.log)"
 fi
 
-# r2modman profile deploy (primary test path on this machine)
-PROFILE="$HOME/.config/r2modmanPlus-local/BoplBattle/profiles/Default/BepInEx/plugins"
-if [[ -d "$PROFILE" ]]; then
-  cp "$OUT/plugins/$MOD.dll" "$PROFILE/Unknown-$MOD.dll"
-  echo "== deployed to r2modman profile: $PROFILE/Unknown-$MOD.dll (restart the game)"
-fi
+# r2modman profile deploy (primary test path on this machine) — ALL profiles
+PROFILES_ROOT="$HOME/.config/r2modmanPlus-local/BoplBattle/profiles"
+shopt -s nullglob
+for PROFILE_DIR in "$PROFILES_ROOT"/*/BepInEx/plugins; do
+  cp "$OUT/plugins/$MOD.dll" "$PROFILE_DIR/Unknown-$MOD.dll"
+  echo "== deployed to r2modman profile: $PROFILE_DIR/Unknown-$MOD.dll (restart the game)"
+done
+shopt -u nullglob

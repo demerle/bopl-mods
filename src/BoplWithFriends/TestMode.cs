@@ -15,17 +15,64 @@ namespace BoplWithFriends;
 ///   lobby if one is open, since Steam capacity is fixed per lobby) + "test" button.
 /// - Hotkeys while in menus: F7 cycles MaxPlayers, F8 launches a fake
 ///   MaxPlayers-player lobby on this single client through the real pipeline.
+/// - On-screen toast for mod notices (test guidance, palette expansion, etc).
 /// </summary>
 public static class TestMode
 {
     static Text overlayLabel;
+    static GameObject overlayRoot;
+
+    // ----------------------------------------------------------------- on-screen toast
+
+    static GameObject toastRoot;
+    static Text toastText;
+    static float toastUntil;
+
+    static void EnsureToastRoot()
+    {
+        if (toastRoot != null)
+            return;
+
+        GameObject go = new GameObject("BWF_ToastCanvas", typeof(Canvas), typeof(CanvasGroup));
+        UnityEngine.Object.DontDestroyOnLoad(go);
+        Canvas canvas = go.GetComponent<Canvas>();
+        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+        canvas.sortingOrder = 30000;
+
+        toastText = MakeLabel(canvas.transform as RectTransform, Vector2.zero, Vector2.one, TextAnchor.MiddleCenter, 34,
+            new Color(1f, 0.85f, 0.3f), "", "toast");
+        RectTransform rt = toastText.GetComponent<RectTransform>();
+        rt.anchorMin = new Vector2(0.15f, 0.02f);
+        rt.anchorMax = new Vector2(0.85f, 0.09f);
+        rt.offsetMin = Vector2.zero;
+        rt.offsetMax = Vector2.zero;
+        toastRoot = go;
+        toastRoot.SetActive(false);
+    }
+
+    public static void Toast(string msg, float seconds = 6f)
+    {
+        EnsureToastRoot();
+        toastText.text = msg;
+        toastRoot.SetActive(true);
+        toastUntil = Time.realtimeSinceStartup + seconds;
+        Bwf.Info($"[toast] {msg}");
+    }
+
+    static void UpdateToast()
+    {
+        if (toastRoot == null)
+            return;
+        if (toastRoot.activeSelf && Time.realtimeSinceStartup >= toastUntil)
+            toastRoot.SetActive(false);
+    }
 
     // ----------------------------------------------------------------- keybinds
 
     public static void OnUpdate()
     {
-        if (!GameSession.inMenus)
-            return;
+        UpdateToast();
+
         var kb = Keyboard.current;
         if (kb == null)
             return;
@@ -58,6 +105,7 @@ public static class TestMode
         {
             sm.LeaveLobby();
             Bwf.Info("recreated lobby with new capacity");
+            Toast($"lobby recreated, capacity {players}");
         }
         RefreshOverlayLabel();
     }
@@ -72,13 +120,13 @@ public static class TestMode
             players = Math.Clamp(players, 2, ModInfo.HARD_MAX_PLAYERS);
             if (!GameSession.inMenus)
             {
-                Bwf.Warn("fake lobby: must be in menus");
+                Toast("BWF test: start a fake match from the menus");
                 return;
             }
             var selfRef = (CharacterSelectHandler_online)Bwf.Get(typeof(CharacterSelectHandler_online), "selfRef");
             if (selfRef == null)
             {
-                Bwf.Warn("fake lobby: open the ONLINE character select screen first");
+                Toast("BWF test: go ONLINE (online play -> wait until you see your slime + Ready button), then press F8 again");
                 return;
             }
 
@@ -129,12 +177,14 @@ public static class TestMode
             Bwf.FakeTestMode = true;
             SteamManager.startParameters = sp;
             Bwf.Info($"FAKE LOBBY: {players} players (icon {icon}, teamPalette {teamPalette}, colorPalette {colorPalette})");
+            Toast($"BWF test: spawning {players} players now...", 4f);
 
             CharacterSelectHandler_online.ForceStartGame();
         }
         catch (Exception e)
         {
             Bwf.Error($"fake lobby failed: {e}");
+            Toast($"BWF test failed — check the BepInEx log", 8f);
         }
     }
 
@@ -160,6 +210,30 @@ public static class TestMode
             overlayLabel.text = $"BWF Players: {Bwf.MaxPlayers}";
     }
 
+    static Text MakeLabel(RectTransform parent, Vector2 anchorMin, Vector2 anchorMax, TextAnchor align, int size, Color color, string text, string suffix)
+        {
+        GameObject go = new GameObject($"BWF_Label_{suffix}", typeof(RectTransform), typeof(Text));
+        RectTransform rect = go.GetComponent<RectTransform>();
+        rect.SetParent(parent, worldPositionStays: false);
+        rect.anchorMin = anchorMin;
+        rect.anchorMax = anchorMax;
+        rect.offsetMin = Vector2.zero;
+        rect.offsetMax = Vector2.zero;
+        Text t = go.GetComponent<Text>();
+        t.alignment = align;
+        t.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf")
+                 ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
+        t.fontSize = size;
+        t.color = color;
+        t.text = text;
+        return t;
+        }
+
+    static void MakeLabelChild(RectTransform parent, string suffix, int fontSize)
+        {
+        MakeLabel(parent, Vector2.zero, Vector2.one, TextAnchor.MiddleCenter, fontSize, Color.white, suffix, suffix);
+        }
+
     // ----------------------------------------------------------------- main menu UI
 
     [HarmonyPatch(typeof(MainMenu), "Start")]
@@ -172,6 +246,12 @@ public static class TestMode
 
             try
             {
+                // Unity null-check: destroyed overlays from the previous scene are == null
+                if (overlayRoot != null)
+                {
+                    RefreshOverlayLabel();
+                    return; // a live overlay already exists — never stack duplicates
+                }
                 BuildOverlay(__instance);
                 RefreshOverlayLabel();
             }
@@ -183,9 +263,9 @@ public static class TestMode
 
         static void BuildOverlay(MainMenu menu)
         {
-            GameObject canvas = menu.gameObject;
-            Transform parent = canvas.transform;
-            Canvas rc = canvas.GetComponentInChildren<Canvas>();
+            GameObject canvasGo = menu.gameObject;
+            Transform parent = canvasGo.transform;
+            Canvas rc = canvasGo.GetComponentInChildren<Canvas>();
             if (rc != null)
                 parent = rc.transform;
 
@@ -226,31 +306,9 @@ public static class TestMode
             });
             MakeLabelChild(testRect, "test", 26);
 
+            overlayRoot = overlay;
             Bwf.Info("MainMenu overlay built (cycle MaxPlayers / test fake lobby)");
         }
 
-        static Text MakeLabel(RectTransform parent, Vector2 anchorMin, Vector2 anchorMax, TextAnchor align, int size, Color color, string text, string suffix)
-        {
-            GameObject go = new GameObject($"BWF_Label_{suffix}", typeof(RectTransform), typeof(Text));
-            RectTransform rect = go.GetComponent<RectTransform>();
-            rect.SetParent(parent, worldPositionStays: false);
-            rect.anchorMin = anchorMin;
-            rect.anchorMax = anchorMax;
-            rect.offsetMin = Vector2.zero;
-            rect.offsetMax = Vector2.zero;
-            Text t = go.GetComponent<Text>();
-            t.alignment = align;
-            t.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf")
-                     ?? Resources.GetBuiltinResource<Font>("Arial.ttf");
-            t.fontSize = size;
-            t.color = color;
-            t.text = text;
-            return t;
-        }
-
-        static void MakeLabelChild(RectTransform parent, string suffix, int fontSize)
-        {
-            MakeLabel(parent, Vector2.zero, Vector2.one, TextAnchor.MiddleCenter, fontSize, Color.white, suffix, suffix);
-        }
     }
 }
