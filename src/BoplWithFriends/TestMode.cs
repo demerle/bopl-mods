@@ -157,14 +157,19 @@ public static class TestMode
 
             SteamManager sm = SteamManager.instance;
             NamedSpriteList icons = sm.abilityIcons;
+            // ability index 0 doubles as the protocol's "empty slot" sentinel; start at 1
             int icon = -1;
-            for (int i = 0; i < icons.sprites.Count && icon < 0; i++)
+            for (int i = 1; i < icons.sprites.Count && icon < 0; i++)
             {
                 if (icons.sprites[i].sprite != null && icons.sprites[i].associatedGameObject != null)
                     icon = i;
             }
             if (icon < 0)
-                icon = 0;
+            {
+                Bwf.Warn("no ability sprite with index >= 1 available; aborting fake lobby");
+                Toast("BWF test: no ability icons found", 6f);
+                return;
+            }
 
             int teamPalette = CountTeamPalette();
             int colorPalette = CountColorPalette();

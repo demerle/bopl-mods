@@ -82,13 +82,24 @@ public class Plugin : BaseUnityPlugin
 
     private void Update()
     {
+        // heartbeat: proves the plugin's MonoBehaviour callbacks actually run
+        heartbeatFrames++;
+        if (Time.realtimeSinceStartup >= nextHeartbeat && heartbeatsLogged < 3)
+        {
+            nextHeartbeat = Time.realtimeSinceStartup + 5f;
+            heartbeatsLogged++;
+            Bwf.Info($"heartbeat: Update running (frames={heartbeatFrames}, inMenus={GameSession.inMenus})");
+        }
         TestMode.OnUpdate();
     }
 
+    private int heartbeatFrames;
+    private float nextHeartbeat;
+    private int heartbeatsLogged;
+
     private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
-        if (Bwf.MaxPlayers <= 4)
-            return;
+        Bwf.Info($"scene loaded: {scene.name} (build index {scene.buildIndex})");
 
         RaiseCaps();
         EnsurePalettes();
