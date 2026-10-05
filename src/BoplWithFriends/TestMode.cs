@@ -205,9 +205,19 @@ public static class TestMode
                 };
             }
             Bwf.FakeTestMode = true;
+
+            // The vanilla scene-reload path (LoadPreviousChoices -> CharSelectClickToJoin) reads
+            // our fake local player's input device. Give the local player a keyboard+mouse device
+            // so LoadPlayerChoice takes the keyboard branch instead of reading a null device.
+            var lpi = (PlayerInit)Bwf.Get(typeof(CharacterSelectHandler_online), "localPlayerInit");
+            lpi.usesKeyboardMouse = true;
+            lpi.inputDevice = Keyboard.current;
+            lpi.keybindOverride = null;
+            Bwf.Set(typeof(CharacterSelectHandler_online), "localPlayerInit", lpi);
+
             SteamManager.startParameters = sp;
             Bwf.Info($"FAKE LOBBY: {players} players (icon {icon}, teamPalette {teamPalette}, colorPalette {colorPalette})");
-            Toast($"BWF test: spawning {players} players now...", 4f);
+            Toast($"BWF test: spawning {players} players — when the ability screen opens pick/close YOUR circle and the round starts", 10f);
 
             CharacterSelectHandler_online.ForceStartGame();
         }

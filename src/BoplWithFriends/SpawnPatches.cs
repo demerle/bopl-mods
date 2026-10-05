@@ -22,6 +22,7 @@ public static class SpawnPatches
         static bool Prefix(GameSessionHandler __instance)
         {
             List<Player> list = PlayerHandler.Get().PlayerList();
+            Bwf.Info($"SpawnPlayers: spawning {list.Count} players");
 
             SlimeController PlayerPrefab = (SlimeController)Bwf.Get(__instance, typeof(GameSessionHandler), "PlayerPrefab");
             List<GameObject> AbilityReadyIndicatorPrefabs = (List<GameObject>)Bwf.Get(__instance, typeof(GameSessionHandler), "AbilityReadyIndicators");

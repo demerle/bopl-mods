@@ -30,6 +30,11 @@ public static class UIPatches
         GameObject clone = UnityEngine.Object.Instantiate(orig, parent, worldPositionStays: false);
         clone.name = orig.name;
 
+        // vanilla duplicates can carry their own EventSystem — kill strays
+        UnityEngine.EventSystems.EventSystem es = clone.GetComponentInChildren<UnityEngine.EventSystems.EventSystem>(includeInactive: true);
+        if (es != null)
+            UnityEngine.Object.DestroyImmediate(es);
+
         // component pairs indexed by hierarchy path
         var map = new Dictionary<Component, Component>();
         BuildComponentMap(orig.transform, clone.transform, map);
