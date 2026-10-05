@@ -30,14 +30,9 @@ public class Plugin : BaseUnityPlugin
 
         PatchEverythingIndividually();
         RaiseCaps();
-        SceneManager.sceneLoaded += OnSceneLoaded;
+        BwfDriver.Create();
 
         Bwf.Info($"{ModInfo.PLUGIN_GUID} {ModInfo.PLUGIN_VERSION} loaded (MaxPlayers={Bwf.MaxPlayers})");
-    }
-
-    private void OnDestroy()
-    {
-        SceneManager.sceneLoaded -= OnSceneLoaded;
     }
 
     /// <summary>
@@ -80,35 +75,9 @@ public class Plugin : BaseUnityPlugin
             killField.SetValue(null, new int[Bwf.MaxPlayers]);
     }
 
-    private void Update()
-    {
-        // heartbeat: proves the plugin's MonoBehaviour callbacks actually run
-        heartbeatFrames++;
-        if (Time.realtimeSinceStartup >= nextHeartbeat && heartbeatsLogged < 3)
-        {
-            nextHeartbeat = Time.realtimeSinceStartup + 5f;
-            heartbeatsLogged++;
-            Bwf.Info($"heartbeat: Update running (frames={heartbeatFrames}, inMenus={GameSession.inMenus})");
-        }
-        TestMode.OnUpdate();
-    }
-
-    private int heartbeatFrames;
-    private float nextHeartbeat;
-    private int heartbeatsLogged;
-
-    private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
-    {
-        Bwf.Info($"scene loaded: {scene.name} (build index {scene.buildIndex})");
-
-        RaiseCaps();
-        EnsurePalettes();
-        LogPalettes();
-    }
-
     private static bool palettesLogged;
 
-    private static void LogPalettes()
+    public static void LogPalettes()
     {
         if (palettesLogged)
             return;
@@ -130,7 +99,7 @@ public class Plugin : BaseUnityPlugin
     /// all index teamColors[team] directly; player slimes use playerColors PlayerColor index;
     /// the offline/PoC path uses ColorPool. Clones the last entry and hue-shifts it.
     /// </summary>
-    private static void EnsurePalettes()
+    public static void EnsurePalettes()
     {
         foreach (TeamColors tc in Resources.FindObjectsOfTypeAll(typeof(TeamColors)).Cast<TeamColors>())
         {
