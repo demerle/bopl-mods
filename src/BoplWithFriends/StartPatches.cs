@@ -18,7 +18,7 @@ public static class StartPatches
     {
         static bool Prefix(PlayerColors pcs = null)
         {
-            if (SteamManager.startParameters.nrOfPlayers <= 4)
+            if (SteamManager.startParameters.nrOfPlayers <= 4 && !Bwf.FakeTestMode && Bwf.Extras.Count == 0)
                 return true; // vanilla path is fine
 
             var selfRef = (CharacterSelectHandler_online)Bwf.Get(typeof(CharacterSelectHandler_online), "selfRef");

@@ -5,19 +5,39 @@ using HarmonyLib;
 namespace BoplWithFriends;
 
 /// <summary>
-/// Host input-pipeline patch. Vanilla aggregates remote client inputs into a 4-slot
-/// InputPacketQuad (slots p1..p4 only); inputs belonging to slots 5..N are dequeued and
-/// DROPPED. We reimplement the aggregation loop so extra slots feed per-slot queues, and
-/// apply their contents right before each simulation tick.
+/// Lockstep input pipeline for extension slots (5..N).
+/// Vanilla aggregates inputs into a 4-slot InputPacketQuad per tick and pushes it onto
+/// Host.InputBuffer; every Dequeue is followed by exactly one Updater.TickSimulation.
+/// We keep a parallel FIFO (ExtraBuf) with exactly one entry per quad, so every peer applies
+/// identical extra-slot inputs on identical ticks with the same delay as p1..p4.
 /// </summary>
 public static class InputPatches
 {
-    // slot (5..) -> pending inputs for the next sim tick (FIFO)
-    internal static readonly Dictionary<int, Queue<InputPacket>> ExtraInputQueues = new();
+    // one entry per InputBuffer quad; index = player id; null = everyone default
+    static readonly Queue<InputPacket[]> ExtraBuf = new();
+    static int bufMismatchLogs;
 
-    public static void ResetExtraInputQueues()
+    public static void ResetExtraInputs()
     {
-        ExtraInputQueues.Clear();
+        ExtraBuf.Clear();
+    }
+
+    static int MaxExtraSlot()
+    {
+        int max = 4;
+        foreach (int slot in Bwf.Extras.Keys)
+            if (slot > max)
+                max = slot;
+        return max;
+    }
+
+    [HarmonyPatch(typeof(Host), nameof(Host.Init))]
+    static class Host_Init_Patch
+    {
+        static void Postfix()
+        {
+            ExtraBuf.Clear();
+        }
     }
 
     [HarmonyPatch(typeof(Host), "ProcessNetworkPackets")]
@@ -60,6 +80,7 @@ public static class InputPatches
                 for (int k = 0; k < delayBufferSize; k++)
                 {
                     InputBuffer.Enqueue(default(InputPacketQuad));
+                    ExtraBuf.Enqueue(null);
                 }
             }
             if (!allClientsSynced)
@@ -77,32 +98,30 @@ public static class InputPatches
             if (localPacketsSent < num)
                 num = localPacketsSent;
             int num2 = (int)num - UpdatesPlacedInDelayBuffer;
+            int maxSlot = MaxExtraSlot();
             for (int m = 0; m < num2; m++)
             {
                 var item = default(InputPacketQuad);
+                InputPacket[] extras = maxSlot > 4 ? new InputPacket[maxSlot + 1] : null;
+                byte extraTargetDelay = 0;
                 for (int n = 0; n < clients.Count; n++)
                 {
                     InputPacket inputPacket = clients[n].inputHistory.Dequeue();
-                    if (clients[n].PlayerId <= 4)
+                    int pid = clients[n].PlayerId;
+                    switch (pid)
                     {
-                        switch (clients[n].PlayerId)
+                    case 1: item.p1 = inputPacket; break;
+                    case 2: item.p2 = inputPacket; break;
+                    case 3: item.p3 = inputPacket; break;
+                    case 4: item.p4 = inputPacket; break;
+                    default:
+                        if (extras != null && pid < extras.Length)
                         {
-                        case 1: item.p1 = inputPacket; break;
-                        case 2: item.p2 = inputPacket; break;
-                        case 3: item.p3 = inputPacket; break;
-                        case 4: item.p4 = inputPacket; break;
+                            extras[pid] = inputPacket;
+                            if (inputPacket.targetDelayBufferSize > extraTargetDelay)
+                                extraTargetDelay = inputPacket.targetDelayBufferSize;
                         }
-                    }
-                    else
-                    {
-                        // extra slot: keep for the upcoming sim ticks
-                        if (!ExtraInputQueues.TryGetValue(clients[n].PlayerId, out var q))
-                        {
-                            q = new Queue<InputPacket>();
-                            ExtraInputQueues[clients[n].PlayerId] = q;
-                        }
-                        q.Enqueue(inputPacket);
-                        ExpireExtraQueue(clients[n].PlayerId, q);
+                        break;
                     }
                 }
                 InputPacket inputPacket2 = sentPacketHistory.Dequeue();
@@ -112,10 +131,26 @@ public static class InputPatches
                 case 2: item.p2 = inputPacket2; break;
                 case 3: item.p3 = inputPacket2; break;
                 case 4: item.p4 = inputPacket2; break;
+                default:
+                    if (extras != null && localPlayerId < extras.Length)
+                    {
+                        extras[localPlayerId] = inputPacket2;
+                        if (inputPacket2.targetDelayBufferSize > extraTargetDelay)
+                            extraTargetDelay = inputPacket2.targetDelayBufferSize;
+                    }
+                    break;
                 }
+                // adaptive delay: fold extra slots' wishes into p1 (identical on every peer;
+                // targetDelayBufferSize is only read for the buffer-size vote, never simulated)
+                if (extraTargetDelay > item.p1.targetDelayBufferSize)
+                    item.p1.targetDelayBufferSize = extraTargetDelay;
                 InputBuffer.Enqueue(item);
-                Bwf.Set(__instance, typeof(Host), "UpdatesPlacedInDelayBuffer", UpdatesPlacedInDelayBuffer + 1);
+                ExtraBuf.Enqueue(extras);
+                UpdatesPlacedInDelayBuffer++;
             }
+            Bwf.Set(__instance, typeof(Host), "UpdatesPlacedInDelayBuffer", UpdatesPlacedInDelayBuffer);
+            if (ExtraBuf.Count != InputBuffer.Count && bufMismatchLogs++ < 10)
+                Bwf.Error($"lockstep side buffer out of step: extras {ExtraBuf.Count} vs quads {InputBuffer.Count}");
             try
             {
                 if (localPlayerId == 1)
@@ -136,37 +171,35 @@ public static class InputPatches
             return false;
         }
 
-        /// <summary>Extra-slot queues must never grow without bound if a peer stalls.</summary>
-        static void ExpireExtraQueue(int slot, Queue<InputPacket> q)
-        {
-            while (q.Count > 64)
-                q.Dequeue();
-        }
-
         static void PersistState(Host __instance, bool allClientsSynced)
         {
             Bwf.Set(__instance, typeof(Host), "allClientsSynced", allClientsSynced);
         }
     }
 
-    /// <summary>Applies extra-slot inputs right before every simulation tick.</summary>
+    /// <summary>Applies the extra-slot inputs belonging to the quad that is about to be simulated.</summary>
     [HarmonyPatch(typeof(Updater), nameof(Updater.TickSimulation))]
     static class Updater_TickSimulation_Extras_Patch
     {
         static void Prefix()
         {
-            foreach (KeyValuePair<int, Queue<InputPacket>> kv in ExtraInputQueues)
+            if (!GameLobby.isOnlineGame || GameLobby.isPlayingAReplay)
+                return;
+            Host host = SteamManager.networkClientHandle;
+            if (host == null || !host.hasBeenInitialized)
+                return;
+            if (Bwf.Extras.Count == 0 && ExtraBuf.Count == 0)
+                return;
+
+            InputPacket[] current = ExtraBuf.Count > 0 ? ExtraBuf.Dequeue() : null;
+            List<Player> players = PlayerHandler.Get().PlayerList();
+            for (int i = 0; i < players.Count; i++)
             {
-                if (kv.Value.Count > 0)
-                {
-                    Bwf.ApplyExtraInput(kv.Key, kv.Value.Dequeue());
-                }
-                else
-                {
-                    // shouldn't happen (peer sync accounting includes extra slots),
-                    // but keep the sim deterministic: default input for this tick
-                    Bwf.ApplyExtraInput(kv.Key, default(InputPacket));
-                }
+                Player p = players[i];
+                if (p.Id <= 4)
+                    continue;
+                InputPacket input = current != null && p.Id < current.Length ? current[p.Id] : default(InputPacket);
+                p.OverrideInputWithNetworkInput(input);
             }
         }
     }

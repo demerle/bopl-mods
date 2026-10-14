@@ -81,7 +81,17 @@ public static class TestMode
             CycleMaxPlayers();
         if (kb.f8Key.wasPressedThisFrame)
             StartFakeGame(Bwf.MaxPlayers);
+
+        // the fake-lobby button is a solo tool: hide it once real players are in the lobby
+        if (testButtonRoot != null)
+        {
+            bool alone = SteamManager.instance == null || SteamManager.instance.connectedPlayers.Count == 0;
+            if (testButtonRoot.activeSelf != alone)
+                testButtonRoot.SetActive(alone);
+        }
     }
+
+    static bool OthersInLobby() => SteamManager.instance != null && SteamManager.instance.connectedPlayers.Count > 0;
 
     /// <summary>Logs the keyboard state while in menus so F8 failures are diagnosable.</summary>
     static void KeyboardProbe()
@@ -108,8 +118,13 @@ public static class TestMode
 
     public static void CycleMaxPlayers()
     {
+        if (OthersInLobby())
+        {
+            Toast("BWF: change the player count before friends join (it recreates the lobby)", 5f);
+            return;
+        }
         int[] options = { 4, 8, 16 };
-        int idx = Array.IndexOf(options, Bwf.MaxPlayers);
+        int idx = Array.IndexOf(options, Bwf.ConfiguredMaxPlayers);
         if (idx < 0)
             idx = 0;
         SetMaxPlayers(options[(idx + 1) % options.Length]);
@@ -143,6 +158,11 @@ public static class TestMode
         try
         {
             players = Math.Clamp(players, 2, ModInfo.HARD_MAX_PLAYERS);
+            if (OthersInLobby())
+            {
+                Toast("BWF test is solo-only: other players are in your lobby");
+                return;
+            }
             if (!GameSession.inMenus)
             {
                 Toast("BWF test: start a fake match from the menus");
@@ -247,7 +267,7 @@ public static class TestMode
     public static void RefreshOverlayLabel()
     {
         if (overlayLabel != null)
-            overlayLabel.text = $"BWF Players: {Bwf.MaxPlayers}";
+            overlayLabel.text = $"BWF Players: {Bwf.ConfiguredMaxPlayers}";
     }
 
     static Text MakeLabel(RectTransform parent, Vector2 anchorMin, Vector2 anchorMax, TextAnchor align, int size, Color color, string text, string suffix)
@@ -345,22 +365,29 @@ public static class TestMode
 
         static void BuildOverlay(MainMenu menu)
         {
-            GameObject canvasGo = menu.gameObject;
-            Transform parent = canvasGo.transform;
-            Canvas rc = canvasGo.GetComponentInChildren<Canvas>();
-            if (rc != null)
-                parent = rc.transform;
+            // Own screen-space canvas: MainMenu's own rect is a small column, which squashed
+            // the overlay under the ONLINE button. Lives in the scene (rebuilt per MainMenu).
+            GameObject canvasGo = new GameObject("BWF_OverlayCanvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+            // scene-root object (not nested: a nested Canvas ignores its own render mode/scaler)
+            Canvas canvas = canvasGo.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 29000;
+            CanvasScaler scaler = canvasGo.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920, 1080);
+            scaler.matchWidthOrHeight = 0.5f;
 
             GameObject overlay = new GameObject("BWF_Overlay", typeof(RectTransform), typeof(CanvasGroup));
             RectTransform rt = overlay.GetComponent<RectTransform>();
-            rt.SetParent(parent, worldPositionStays: false);
-            rt.anchorMin = new Vector2(0.01f, 0.78f);
-            rt.anchorMax = new Vector2(0.3f, 0.92f);
+            rt.SetParent(canvasGo.transform, worldPositionStays: false);
+            // top-left, under the Steam avatar square
+            rt.anchorMin = new Vector2(0.012f, 0.80f);
+            rt.anchorMax = new Vector2(0.20f, 0.915f);
             rt.offsetMin = Vector2.zero;
             rt.offsetMax = Vector2.zero;
 
-            overlayLabel = MakeLabel(rt, Vector2.zero, Vector2.one, TextAnchor.MiddleLeft, 40,
-                new Color(0.35f, 0.8f, 1f), $"BWF Players: {Bwf.MaxPlayers}", "label");
+            overlayLabel = MakeLabel(rt, new Vector2(0f, 0.55f), Vector2.one, TextAnchor.MiddleLeft, 34,
+                new Color(0.35f, 0.8f, 1f), $"BWF Players: {Bwf.ConfiguredMaxPlayers}", "label");
 
             GameObject btnGo = new GameObject("BWF_CycleButton", typeof(RectTransform), typeof(Image), typeof(Button));
             RectTransform btnRect = btnGo.GetComponent<RectTransform>();
@@ -388,7 +415,7 @@ public static class TestMode
             });
             MakeLabelChild(testRect, "test", 26);
 
-            overlayRoot = overlay;
+            overlayRoot = canvasGo;
             Bwf.Info("MainMenu overlay built (cycle MaxPlayers / test fake lobby)");
         }
     }

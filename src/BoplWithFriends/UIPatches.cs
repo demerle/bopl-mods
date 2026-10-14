@@ -134,6 +134,8 @@ public static class UIPatches
     [HarmonyPatch(typeof(CharacterSelectHandler_online), "Awake")]
     static class CharSelect_Awake_CloneBoxes_Patch
     {
+        static float VanillaBoxScale = 1f, VanillaBox0X, VanillaBox2X;
+
         static void Postfix(CharacterSelectHandler_online __instance)
         {
             int targetCount = Bwf.MaxPlayers - 1; // remotes
@@ -154,7 +156,10 @@ public static class UIPatches
                     Bwf.Info($"box '{b.name}' size={rt.rect.width}x{rt.rect.height} pos={rt.anchoredPosition} anchorMin={rt.anchorMin} anchorMax={rt.anchorMax} scale={rt.localScale}");
             }
 
-            float scale = Mathf.Clamp01(4f / targetCount);
+            VanillaBoxScale = orig.transform.localScale.x;
+            VanillaBox0X = Rect(boxes[0].gameObject).anchoredPosition.x;
+            VanillaBox2X = Rect(boxes[Math.Min(2, boxes.Length - 1)].gameObject).anchoredPosition.x;
+            float scale = VanillaBoxScale;
             var newBoxes = new List<CSBox_online>(boxes);
             var newCircles = new List<Image>(__instance.loadingCircles);
 
@@ -183,41 +188,77 @@ public static class UIPatches
 
             __instance.networkPlayerBoxes = newBoxes.ToArray();
             __instance.loadingCircles = newCircles.ToArray();
-            // original boxes match the clone scale for a uniform row
-            foreach (CSBox_online b in __instance.networkPlayerBoxes)
-                b.transform.localScale = Vector3.one * scale;
-
             LayoutBoxes(__instance);
         }
 
+        /// <summary>
+        /// Lay the N remote boxes out inside the horizontal band the 3 vanilla remote boxes
+        /// occupied (left edge of box0 .. right edge of box2), so they never overlap the local
+        /// player's box on the left. More than 8 remotes wrap into a second row above.
+        /// </summary>
         static void LayoutBoxes(CharacterSelectHandler_online __instance)
         {
             CSBox_online[] boxes = __instance.networkPlayerBoxes;
             int n = boxes.Length;
-            if (n < 2)
+            if (n < 4)
                 return;
 
             RectTransform first = Rect(boxes[0].gameObject);
-            RectTransform second = Rect(boxes[1].gameObject);
-            if (first == null || second == null)
+            RectTransform third = Rect(boxes[2].gameObject);
+            if (first == null || third == null)
                 return;
 
-            float spacing = Mathf.Abs(second.anchoredPosition.x - first.anchoredPosition.x);
-            if (spacing <= 0.01f)
-                spacing = first.rect.width * 1.1f;
+            float baseScale = VanillaBoxScale;
+            float boxW = first.rect.width * baseScale;
+            float boxH = first.rect.height * baseScale;
+            float bandLeft = VanillaBox0X - boxW / 2f;
+            float bandRight = VanillaBox2X + boxW / 2f;
+            float band = bandRight - bandLeft;
 
-            // configured spacing for 4 boxes; squeeze so N boxes span the same width
-            float targetSpacing = spacing * 4f / n;
-            float centerX = first.anchoredPosition.x - spacing * 1.5f; // vanilla centers around 3 boxes from box0
+            int rows = n > 8 ? 2 : 1;
+            int perRow = (n + rows - 1) / rows;
+            float slot = band / perRow;
+            float scale = baseScale * Mathf.Min(1f, 0.94f * slot / boxW);
+            float rowStep = first.rect.height * scale * 1.22f; // room for the name + ping text under each box
+            float y0 = first.anchoredPosition.y;
+
             for (int i = 0; i < n; i++)
             {
                 RectTransform rt = Rect(boxes[i].gameObject);
                 if (rt == null)
                     continue;
-                Vector2 p = rt.anchoredPosition;
-                rt.anchoredPosition = new Vector2(centerX + i * targetSpacing, p.y);
+                int row = i / perRow;
+                int col = i % perRow;
+                rt.localScale = Vector3.one * scale;
+                // bottom row first (closest to the vanilla row), second row above it
+                float dy = row * rowStep;
+                rt.anchoredPosition = new Vector2(bandLeft + (col + 0.5f) * slot, rt.anchoredPosition.y + dy);
+                if (dy != 0f)
+                    ShiftAnimatedRestHeight(boxes[i].gameObject, rt, dy);
             }
-            Bwf.Info($"layout: {n} boxes, spacing {targetSpacing:F1} (was {spacing:F1})");
+            Bwf.Info($"layout: {n} remote boxes in {rows} row(s), slot {slot:F1}, scale {scale:F2}");
+        }
+
+        /// <summary>
+        /// AnimateInOutUI snapshots each animated transform's resting y in Awake and snaps back to
+        /// it on every animate-in, so a second-row offset must go into that snapshot too.
+        /// </summary>
+        static void ShiftAnimatedRestHeight(GameObject box, RectTransform rt, float dy)
+        {
+            FieldInfo heights = AccessTools.Field(typeof(AnimateInOutUI), "originalHeights");
+            foreach (AnimateInOutUI anim in box.GetComponentsInChildren<AnimateInOutUI>(includeInactive: true))
+            {
+                if (anim.horizontalInstead || anim.animatedTransforms == null)
+                    continue;
+                var h = (float[])heights.GetValue(anim);
+                if (h == null)
+                    continue;
+                for (int k = 0; k < anim.animatedTransforms.Length && k < h.Length; k++)
+                {
+                    if (anim.animatedTransforms[k] == rt)
+                        h[k] += dy;
+                }
+            }
         }
     }
 
@@ -272,6 +313,94 @@ public static class UIPatches
                     sel.trans.localScale = Vector3.one * scale;
             }
             Bwf.Info($"ability select: scaled circles x{scale:F2} for {n} players");
+        }
+    }
+}
+
+/// <summary>
+/// CharacterStatsList.OnEnable writes one winnersOfDraw image per draw winner; the inspector
+/// array holds only the vanilla maximum, so a draw with more winners threw IndexOutOfRange.
+/// Grow the array (clones spread over the original span, shrunk to fit).
+/// </summary>
+public static class DrawScreenPatches
+{
+    [HarmonyPatch(typeof(CharacterStatsList), "OnEnable")]
+    static class CharacterStatsList_OnEnable_DrawWinners_Patch
+    {
+        static void Prefix(CharacterStatsList __instance)
+        {
+            try
+            {
+                Image[] imgs = __instance.winnersOfDraw;
+                int need = PlayerHandler.Get().PlayerList().Count;
+                if (imgs == null || imgs.Length < 2 || imgs.Length >= need)
+                    return;
+                RectTransform r0 = imgs[0].rectTransform;
+                RectTransform rN = imgs[imgs.Length - 1].rectTransform;
+                Vector2 start = r0.anchoredPosition;
+                Vector2 end = rN.anchoredPosition;
+                float scale = (float)imgs.Length / need;
+                var grown = new Image[need];
+                for (int i = 0; i < need; i++)
+                {
+                    Image img = i < imgs.Length
+                        ? imgs[i]
+                        : UnityEngine.Object.Instantiate(imgs[imgs.Length - 1].gameObject, rN.parent, worldPositionStays: false).GetComponent<Image>();
+                    float t = need == 1 ? 0f : (float)i / (need - 1);
+                    img.rectTransform.anchoredPosition = Vector2.Lerp(start, end, t);
+                    img.rectTransform.localScale = imgs[0].rectTransform.localScale * Mathf.Max(scale, 0.45f);
+                    grown[i] = img;
+                }
+                __instance.winnersOfDraw = grown;
+                Bwf.Info($"draw screen: winner slots {imgs.Length} -> {need}");
+            }
+            catch (System.Exception e)
+            {
+                Bwf.Error($"draw screen grow failed: {e}");
+            }
+        }
+    }
+}
+
+/// <summary>
+/// Joiners get a default team in CharacterSelectHandler_online.Start: the first of teams 1..3
+/// nobody uses. From the 5th player on all of 1..3 are taken, so vanilla leaves them on team 0
+/// - the host's team - and big lobbies silently start as "everyone vs host's team". Continue
+/// the search over the whole (expanded) team palette.
+/// </summary>
+public static class JoinerTeamPatches
+{
+    [HarmonyPatch(typeof(CharacterSelectHandler_online), "Start")]
+    static class CharSelect_Start_DefaultTeam_Patch
+    {
+        static void Postfix(CharacterSelectHandler_online __instance)
+        {
+            try
+            {
+                SteamManager sm = SteamManager.instance;
+                if (sm == null || sm.currentLobby.IsOwnedBy(Steamworks.SteamClient.SteamId))
+                    return;
+                TeamSelector selector = __instance.characterSelectBox.selectables[1].GetComponent<TeamSelector>();
+                if (selector == null || selector.selectedIndex != 0)
+                    return; // vanilla found a free team (or restored a previous choice)
+                var taken = new HashSet<int> { 0 }; // host's default team
+                foreach (SteamConnection c in sm.connectedPlayers)
+                    taken.Add(c.lobby_team);
+                int teams = selector.teams.teamColors.Length;
+                for (int t = 1; t < teams; t++)
+                {
+                    if (!taken.Contains(t))
+                    {
+                        selector.Select(t);
+                        Bwf.Info($"joiner default team -> {t} (teams 1..3 were taken)");
+                        return;
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Bwf.Error($"default team patch failed: {e}");
+            }
         }
     }
 }

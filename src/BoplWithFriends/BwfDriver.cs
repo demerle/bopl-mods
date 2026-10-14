@@ -51,6 +51,18 @@ public static class BwfDriver
         }
 
         TestMode.OnUpdate();
+
+        // host: (re)publish the mod version into the lobby data every couple of seconds
+        if (Time.realtimeSinceStartup >= nextVersionPublish)
+        {
+            nextVersionPublish = Time.realtimeSinceStartup + 2f;
+            SteamManager sm = SteamManager.instance;
+            if (sm != null && sm.currentLobby.Id.Value != 0 && sm.currentLobby.IsOwnedBy(Steamworks.SteamClient.SteamId))
+                CheckLobbyModVersion();
+        }
+#if BWF_AUTOTEST
+        AutoTest.OnFrame();
+#endif
     }
 
     private static void OnSceneLoadedStatic(Scene scene, LoadSceneMode mode)
@@ -65,6 +77,41 @@ public static class BwfDriver
         Plugin.RaiseCaps();
         Plugin.EnsurePalettes();
         Plugin.LogPalettes();
+        CheckLobbyModVersion();
+    }
+
+    const string VersionKey = "bwf_version";
+    static float nextVersionPublish;
+
+    /// <summary>
+    /// Host publishes its mod version in the lobby data; anyone joining a lobby with a different
+    /// (or missing) version gets a clear warning instead of a silent hang/desync.
+    /// </summary>
+    private static void CheckLobbyModVersion()
+    {
+        try
+        {
+            SteamManager sm = SteamManager.instance;
+            if (sm == null || sm.currentLobby.Id.Value == 0)
+                return;
+            if (sm.currentLobby.IsOwnedBy(Steamworks.SteamClient.SteamId))
+            {
+                if (sm.currentLobby.GetData(VersionKey) != ModInfo.PLUGIN_VERSION)
+                    sm.currentLobby.SetData(VersionKey, ModInfo.PLUGIN_VERSION);
+                return;
+            }
+            string hostVersion = sm.currentLobby.GetData(VersionKey);
+            // empty = host hasn't published yet (or is pre-0.3.0): stay quiet, only flag real mismatches
+            if (string.IsNullOrEmpty(hostVersion) || hostVersion == ModInfo.PLUGIN_VERSION)
+                return;
+            string msg = $"BoplWithFriends version mismatch: host has {hostVersion}, you have {ModInfo.PLUGIN_VERSION}. Everyone needs the same version.";
+            Bwf.Warn(msg);
+            TestMode.Toast(msg, 15f);
+        }
+        catch (System.Exception e)
+        {
+            Bwf.Warn($"lobby version check failed: {e.Message}");
+        }
     }
 }
 

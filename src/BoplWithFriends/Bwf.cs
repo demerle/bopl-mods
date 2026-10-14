@@ -13,15 +13,28 @@ public static class Bwf
     public static BepInEx.Configuration.ConfigEntry<int> MaxPlayersConfig;
     public static BepInEx.Logging.ManualLogSource Log;
 
-    /// <summary>Effective max players (host's config value wins at start-packet build time).</summary>
+    /// <summary>
+    /// Effective max players: our config, raised to the capacity of a lobby we joined (so a
+    /// friend set to 8 still gets 16 boxes/slots when the host made a 16-player lobby).
+    /// </summary>
     public static int MaxPlayers
     {
         get
         {
             int v = MaxPlayersConfig?.Value ?? 8;
+            try
+            {
+                SteamManager sm = SteamManager.instance;
+                if (sm != null && sm.currentLobby.Id.Value != 0)
+                    v = Math.Max(v, sm.currentLobby.MaxMembers);
+            }
+            catch { }
             return Math.Clamp(v, 2, ModInfo.HARD_MAX_PLAYERS);
         }
     }
+
+    /// <summary>The value the host uses for lobby capacity (config only).</summary>
+    public static int ConfiguredMaxPlayers => Math.Clamp(MaxPlayersConfig?.Value ?? 8, 2, ModInfo.HARD_MAX_PLAYERS);
 
     /// <summary>Extension slots decoded from the byte chunk appended to a StartRequestPacket. Slot 5..N → player info.</summary>
     public sealed class ExtraPlayer
@@ -35,8 +48,6 @@ public static class Bwf
 
     /// <summary>Id(sub)-extras of the most recently received/built start packet.</summary>
     public static readonly Dictionary<int, ExtraPlayer> Extras = new();
-    /// <summary>Extras built by the host at encode time (cleared per encode).</summary>
-    public static readonly List<ExtraPlayer> PendingExtras = new();
 
     /// <summary>True while the local client owns the lobby (acting server).</summary>
     public static bool IsHost;
@@ -49,12 +60,20 @@ public static class Bwf
         Extras.Clear();
     }
 
+    /// <summary>Forget everything about the previous match (extras, fake mode, lockstep side buffer).</summary>
+    public static void ResetMatchState()
+    {
+        Extras.Clear();
+        FakeTestMode = false;
+        InputPatches.ResetExtraInputs();
+    }
+
     // ---- packet codec -----------------------------------------------------
 
     public const byte Marker = 0xAA;
     public const int VanillaPacketSize = 105;
-    /// <summary>Round-tripped bytes per extra player: 8 steam + color + team + 3 abilities.</summary>
-    public const int BytesPerExtra = 13;
+    /// <summary>Round-tripped bytes per extra player: slot + 8 steam + color + team + 3 abilities.</summary>
+    public const int BytesPerExtra = 14;
 
     public static byte[] EncodeExtrasPacket(List<ExtraPlayer> extras)
     {
@@ -67,6 +86,7 @@ public static class Bwf
         int i = 2;
         foreach (ExtraPlayer e in extras.OrderBy(x => x.Slot))
         {
+            data[i++] = (byte)e.Slot;
             byte[] id = BitConverter.GetBytes(e.SteamId);
             Array.Copy(id, 0, data, i, 8); i += 8;
             data[i++] = (byte)e.Color;
@@ -92,7 +112,7 @@ public static class Bwf
         int i = 2;
         for (int k = 0; k < count; k++)
         {
-            var e = new ExtraPlayer { Slot = 5 + result.Count };
+            var e = new ExtraPlayer { Slot = data[i++] };
             e.SteamId = BitConverter.ToUInt64(data, i); i += 8;
             e.Color = data[i++];
             e.Team = data[i++];
@@ -148,7 +168,7 @@ public static class Bwf
 
     public static void ResetExtraInputQueues()
     {
-        InputPatches.ResetExtraInputQueues();
+        InputPatches.ResetExtraInputs();
     }
 
     public static void Info(object o) => Log?.LogInfo(o ?? "null");

@@ -18,6 +18,9 @@ public static class FakeSafeLoadPatches
     {
         static bool Prefix()
         {
+            // Vanilla re-applies abilities for ids 1..4 only. Extension slots (and every slot in
+            // fake mode) get theirs from Bwf.Extras, which the host refreshes in HostNextLevel.
+            ApplyExtraAbilities();
             if (!Bwf.FakeTestMode)
                 return true;
 
@@ -72,6 +75,38 @@ public static class FakeSafeLoadPatches
                 CharacterStatsList.ForceNextLevelLoad();
             Bwf.Info($"ForceLoadNextLevel (fake-safe): {list.Count} players kept");
             return false;
+        }
+    }
+
+    internal static void ApplyExtraAbilities()
+    {
+        if (Bwf.Extras.Count == 0)
+            return;
+        SteamManager sm = SteamManager.instance;
+        StartRequestPacket sp = SteamManager.startParameters;
+        MethodInfo changeAbilities = Bwf.M(typeof(SteamManager), "ChangePlayerAbilites");
+        foreach (Player p in PlayerHandler.Get().PlayerList())
+        {
+            if (p.Id <= 4 && !Bwf.FakeTestMode)
+                continue;
+            if (!Bwf.Extras.TryGetValue(p.Id, out Bwf.ExtraPlayer e) || e.Ab1 == 0)
+                continue;
+            changeAbilities.Invoke(null, new object[] { p, (byte)e.Ab1, (byte)e.Ab2, (byte)e.Ab3, (int)sp.nrOfAbilites, sm.abilityIcons });
+        }
+    }
+
+    /// <summary>
+    /// Host.Update sends everyone back to ability select when no client is on another team.
+    /// A fake lobby has zero clients, so vanilla would bounce every frame and no round could
+    /// ever be played. Fake mode only.
+    /// </summary>
+    [HarmonyPatch(typeof(SteamManager), nameof(SteamManager.ForceBacktoAbilitySelect))]
+    static class ForceBacktoAbilitySelect_FakeSafe_Patch
+    {
+        static bool Prefix()
+        {
+            return !(Bwf.FakeTestMode && SteamManager.networkClientHandle != null
+                     && ((List<Client>)Bwf.Get(SteamManager.networkClientHandle, typeof(Host), "clients")).Count == 0);
         }
     }
 }

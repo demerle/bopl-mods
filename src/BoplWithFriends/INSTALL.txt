@@ -1,0 +1,35 @@
+BoplWithFriends - up to 16 players online in Bopl Battle
+=========================================================
+
+EVERYONE in the lobby needs this installed (same version).
+
+Install (Windows)
+-----------------
+1. Steam -> right-click Bopl Battle -> Manage -> Browse local files.
+2. Unzip EVERYTHING in this zip into that folder, so that winhttp.dll,
+   doorstop_config.ini and the BepInEx folder sit next to BoplBattle.exe.
+3. Start the game. The main menu shows "BWF Players: 8" at the top left
+   when the mod is loaded.
+
+Install (Linux / Steam Deck, Proton)
+------------------------------------
+Same as above, plus set the game's Steam launch options to:
+    WINEDLLOVERRIDES="winhttp=n,b" %command%
+
+Playing
+-------
+- Host: on the main menu use the "cycle" button to choose 4 / 8 / 16 players
+  BEFORE inviting friends (changing it recreates the lobby), then invite
+  friends through Steam as usual and press Online.
+- Friends: join through the Steam invite / friends list as usual. Your game
+  adapts to the host's lobby size automatically.
+- Ignore the "test" buttons - they start a solo fake match for debugging.
+
+Uninstall
+---------
+Delete winhttp.dll (or the BepInEx folder) from the game folder.
+
+Troubleshooting
+---------------
+- Log file: <game folder>/BepInEx/LogOutput.log
+- Replays only keep 4 players; local (couch) play is still max 4.

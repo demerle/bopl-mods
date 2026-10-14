@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using HarmonyLib;
 using Steamworks;
@@ -28,8 +29,8 @@ public static class NetworkingPatches
         {
             if (__0 == 4)
             {
-                Bwf.Info($"lobby capacity 4 -> {Bwf.MaxPlayers}");
-                __0 = Bwf.MaxPlayers;
+                Bwf.Info($"lobby capacity 4 -> {Bwf.ConfiguredMaxPlayers}");
+                __0 = Bwf.ConfiguredMaxPlayers;
             }
         }
     }
@@ -52,38 +53,99 @@ public static class NetworkingPatches
 
         static bool Prefix(IntPtr data, int size, NetIdentity identity)
         {
-            if (size <= Bwf.VanillaPacketSize || size > ExtendedPacketSizeLimit)
+            if (size == 6)
+                return RouteExtraSlotAck(data, identity);
+            if (size == Bwf.VanillaPacketSize)
+            {
+                // vanilla (<=4 player) start request: forget any previous extended match
+                Bwf.ResetMatchState();
+                return true;
+            }
+            if (size < Bwf.VanillaPacketSize || size > ExtendedPacketSizeLimit)
                 return true;
 
             Marshal.Copy(data, buf, 0, size);
             if (buf[Bwf.VanillaPacketSize] != Bwf.Marker)
                 return true;
 
-            // Vanilla case-105 body, plus extension decode.
+            // Vanilla case-105 body (owner-only), plus extension decode.
+            SteamManager sm = SteamManager.instance;
+            if (!sm.currentLobby.IsOwnedBy(identity.SteamId))
+                return false;
             StartRequestPacket packet = NetworkTools.ReadStartRequest(
                 buf, ref uintHelper, ref ulongHelper, ref ushortHelper);
             SteamManager.startParameters = packet;
 
             Bwf.ResetExtras();
+            Bwf.FakeTestMode = false;
             byte[] chunk = new byte[size - Bwf.VanillaPacketSize];
             Array.Copy(buf, Bwf.VanillaPacketSize, chunk, 0, chunk.Length);
             foreach (Bwf.ExtraPlayer e in Bwf.DecodeExtras(chunk))
                 Bwf.Extras[e.Slot] = e;
-            Bwf.Info($"received start request: {packet.nrOfPlayers} players ({Bwf.Extras.Count} extra slots)");
+            Bwf.Info($"received start request: {packet.nrOfPlayers} players ({Bwf.Extras.Count} extra slots: {string.Join(",", Bwf.Extras.Keys)})");
 
-            SteamManager sm = SteamManager.instance;
-            if (sm.currentLobby.IsOwnedBy(identity.SteamId))
-            {
-                byte[] encoded = new byte[Bwf.VanillaPacketSize];
-                object[] replayArgs = { encoded, packet };
-                Bwf.M(typeof(SteamManager), "EncodeCurrentStartParameters_forReplay").Invoke(sm, replayArgs);
-
-                if (GameSession.inMenus)
-                    CharacterSelectHandler_online.ForceStartGame();
-                else
-                    SteamManager.ForceLoadNextLevel();
-            }
+            sm.EncodeCurrentStartParameters_forReplay(ref sm.networkClient.EncodedStartRequest, packet);
+            if (GameSession.inMenus)
+                CharacterSelectHandler_online.ForceStartGame();
+            else
+                SteamManager.ForceLoadNextLevel();
             return false; // skip vanilla
+        }
+
+        static readonly byte[] ackBuf = new byte[6];
+
+        /// <summary>
+        /// In-game 6-byte acks carry the sender's player id in byte 0. Vanilla's size-6 branch
+        /// treats byte0 == 5/6 as lobby ping/pong (UIPingType), so sync acks from players 5 and 6
+        /// never reach Host.ReadPacket and the match never syncs. Route them when in-game and the
+        /// sender really owns that slot.
+        /// </summary>
+        static bool RouteExtraSlotAck(IntPtr data, NetIdentity identity)
+        {
+            Marshal.Copy(data, ackBuf, 0, 6);
+            byte pid = ackBuf[0];
+            if (pid != 5 && pid != 6)
+                return true;
+            Host host = SteamManager.networkClientHandle;
+            // GameSession.inMenus stays true until sync completes, so gate on the level scene instead
+            // (lobby pings only come from char select, build index < 6)
+            if (host == null || !host.hasBeenInitialized
+                || UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex < 6)
+                return true;
+            var clients = (List<Client>)Bwf.Get(host, typeof(Host), "clients");
+            ulong sender = identity.SteamId.Value;
+            foreach (Client c in clients)
+            {
+                if (c.PlayerId == pid && c.Id.Value == sender)
+                {
+                    host.ReadPacket(ackBuf, 6);
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Vanilla Host.ReadPacket defaults to clients[0] when byte0 names no known client, which
+    /// credits stray packets (e.g. from a slot without a Client) to player 2. Drop them instead.
+    /// </summary>
+    [HarmonyPatch(typeof(Host), nameof(Host.ReadPacket))]
+    static class Host_ReadPacket_Guard_Patch
+    {
+        static bool Prefix(Host __instance, byte[] bytes, int size)
+        {
+            if (bytes == null || size < 1)
+                return true;
+            var clients = (List<Client>)Bwf.Get(__instance, typeof(Host), "clients");
+            if (clients == null || clients.Count == 0)
+                return true;
+            for (int i = 0; i < clients.Count; i++)
+            {
+                if ((byte)clients[i].PlayerId == bytes[0])
+                    return true;
+            }
+            return false;
         }
     }
 
@@ -113,10 +175,7 @@ public static class NetworkingPatches
     /// <summary>Vanilla-encode 105 bytes + append extension chunk; stores the full buffer on SteamManager.</summary>
     static byte[] BuildStartPacket(SteamManager sm)
     {
-        List<Bwf.ExtraPlayer> extras = Bwf.FakeTestMode
-            ? new List<Bwf.ExtraPlayer>(Bwf.Extras.Values)
-            : ExtrasFromConnectedPlayers();
-
+        var extras = new List<Bwf.ExtraPlayer>(Bwf.Extras.Values);
         byte[] ext = Bwf.EncodeExtrasPacket(extras);
 
         byte[] buffer = new byte[Bwf.VanillaPacketSize + (ext?.Length ?? 0)];
@@ -132,6 +191,10 @@ public static class NetworkingPatches
         static bool Prefix(SteamManager __instance, PlayerInit hostPlayer)
         {
             SteamManager sm = __instance;
+            // a real match: leave any fake-lobby state behind, assign fixed extension slots
+            Bwf.ResetMatchState();
+            foreach (Bwf.ExtraPlayer e in ExtrasFromConnectedPlayers())
+                Bwf.Extras[e.Slot] = e;
             __instance.currentLobby.SetData("LFM", "0");
             __instance.currentLobby.SetFriendsOnly();
             __instance.currentLobby.SetJoinable(b: false);
@@ -157,10 +220,9 @@ public static class NetworkingPatches
 
             SteamManager.startParameters = sp;
 
-            object dlc = Bwf.Get(sm, typeof(SteamManager), "dlc");
-            bool hasDlc = (bool)Bwf.M(dlc.GetType(), "HasDLC").Invoke(dlc, null);
+            bool hasDlc = sm.dlc.HasDLC();
             byte b = (byte)(hasDlc ? 1 : 0);
-            for (int j = 0; j < __instance.connectedPlayers.Count; j++)
+            for (int j = 0; j < __instance.connectedPlayers.Count && j < 7; j++)
             {
                 if (__instance.connectedPlayers[j].ownsFullGame)
                     b = (byte)(b | (1 << j + 1));
@@ -170,15 +232,13 @@ public static class NetworkingPatches
 
             byte[] data = BuildStartPacket(sm);
 
-            byte[] encodedForReplay = new byte[Bwf.VanillaPacketSize];
-            object[] replayArgs = { encodedForReplay, SteamManager.startParameters };
-            Bwf.M(typeof(SteamManager), "EncodeCurrentStartParameters_forReplay").Invoke(sm, replayArgs);
+            sm.EncodeCurrentStartParameters_forReplay(ref sm.networkClient.EncodedStartRequest, SteamManager.startParameters);
 
             foreach (SteamConnection conn in __instance.connectedPlayers)
                 conn.Connection.SendMessage(data);
 
             Bwf.IsHost = true;
-            Bwf.Info($"HostGame: serving {sp.nrOfPlayers} players ({ExtrasFromConnectedPlayers().Count} extra slots)");
+            Bwf.Info($"HostGame: serving {sp.nrOfPlayers} players ({Bwf.Extras.Count} extra slots: {string.Join(",", Bwf.Extras.Keys)})");
             return false; // skip vanilla
         }
     }
@@ -247,19 +307,63 @@ public static class NetworkingPatches
                     }
                 }
             }
+            // extension slots keep their slot number for the whole match; only abilities change
+            if (!Bwf.FakeTestMode)
+            {
+                foreach (Bwf.ExtraPlayer e in Bwf.Extras.Values)
+                {
+                    foreach (SteamConnection conn in __instance.connectedPlayers)
+                    {
+                        if (conn.id.Value == e.SteamId)
+                        {
+                            e.Ab1 = conn.lobby_ability1;
+                            e.Ab2 = conn.lobby_ability2;
+                            e.Ab3 = conn.lobby_ability3;
+                            break;
+                        }
+                    }
+                }
+            }
             SteamManager.startParameters = sp;
+            // Apply every remote player's new abilities to the host's own Player objects now.
+            // Vanilla relies on the host's ForceLoadNextLevel for that, but the
+            // OnNextLevelWasSuggested path (unpaused) goes straight to ForceNextLevelImmediately,
+            // leaving the host simulating stale abilities while every client has the new ones.
+            ApplyRemoteAbilitiesOnHost(sp, hostPlayer);
+            FakeSafeLoadPatches.ApplyExtraAbilities();
 
             byte[] data = BuildStartPacket(sm);
 
-            byte[] encodedForReplay = new byte[Bwf.VanillaPacketSize];
-            object[] replayArgs = { encodedForReplay, SteamManager.startParameters };
-            Bwf.M(typeof(SteamManager), "EncodeCurrentStartParameters_forReplay").Invoke(sm, replayArgs);
+            sm.EncodeCurrentStartParameters_forReplay(ref sm.networkClient.EncodedStartRequest, SteamManager.startParameters);
 
             for (int k = 0; k < __instance.connectedPlayers.Count; k++)
                 __instance.connectedPlayers[k].Connection.SendMessage(data);
 
             Bwf.Info($"HostNextLevel: serving {sp.nrOfPlayers} players");
             return false; // skip vanilla
+        }
+
+        static void ApplyRemoteAbilitiesOnHost(StartRequestPacket sp, Player hostPlayer)
+        {
+            MethodInfo change = Bwf.M(typeof(SteamManager), "ChangePlayerAbilites");
+            NamedSpriteList icons = SteamManager.instance.abilityIcons;
+            foreach (Player p in PlayerHandler.Get().PlayerList())
+            {
+                if (p.Id == hostPlayer.Id)
+                    continue;
+                byte a1, a2, a3;
+                switch (p.Id)
+                {
+                case 1: a1 = sp.p1_ability1; a2 = sp.p1_ability2; a3 = sp.p1_ability3; break;
+                case 2: a1 = sp.p2_ability1; a2 = sp.p2_ability2; a3 = sp.p2_ability3; break;
+                case 3: a1 = sp.p3_ability1; a2 = sp.p3_ability2; a3 = sp.p3_ability3; break;
+                case 4: a1 = sp.p4_ability1; a2 = sp.p4_ability2; a3 = sp.p4_ability3; break;
+                default: continue; // extension slots: FakeSafeLoadPatches.ApplyExtraAbilities
+                }
+                if (a1 == 0)
+                    continue;
+                change.Invoke(null, new object[] { p, a1, a2, a3, (int)sp.nrOfAbilites, icons });
+            }
         }
 
         static void SetLocalAbilities(ref StartRequestPacket sp, int playerId, Player p, NamedSpriteList icons)

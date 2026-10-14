@@ -31,111 +31,86 @@ Verified working patterns. Keep entries short; add only what has been built and 
 - DON'T string-interpolate a `ConfigEntry<T>` directly — use `.Value` (interpolating the entry prints the bare type name).
 - Run the game → check `~/.config/r2modmanPlus-local/BoplBattle/profiles/Default/BepInEx/LogOutput.log`.
 
-## BoplWithFriends (uncapped player count) — verified architecture
+## BoplWithFriends (uncapped player count) — verified architecture (v0.3.0)
 
-Cap enforcement points (all verified in `decompiled/BoplBattle`):
-1. `Constants.MAX_PLAYERS = 4` (mutable static; used by ColorPool array sizing).
-2. `SteamManager.CreateLobbyAsync(4)` — Steam lobby capacity (Facepunch static; patched via
-   `ref int __0` prefix).
-3. Wire protocol: `StartRequestPacket` struct has hardcoded slots p1..p4 (id/color/team/ab1-3);
-   `NetworkTools.EncodeStartRequest/ReadStartRequest` byte-encode exactly 105 bytes.
-4. Host builds the packet in `SteamManager.HostGame`/`HostNextLevel` (only fills p1..p4).
-5. Consumers of the 4 fixed slots: `SteamManager.InitNetworkClient`,
-   `CharacterSelectHandler_online.ForceStartGame`/`InitPlayer`, `Host.cs` replay load paths.
-6. Input pipeline: per-player input packets (67/83 bytes) are fine, but the host-side
-   aggregation loop (`Host.ProcessNetworkPackets`) stores remote inputs into a 4-slot
-   `InputPacketQuad` (p1..p4) and `Host.Update` applies only p1..p4 right before
-   `Updater.TickSimulation`. Inputs for slots >=5 are dequeued and dropped by vanilla.
-7. Spawn positions: `GameSessionHandler.teamSpawns` is `Vec2[4]`; `SpawnPlayers` uses
-   `int[4]` counters and `array[list[i].Team]` → breaks for >4 teams.
-8. `AchievementHandler.killsThisFrame = new int[4]` (indexed playerId-1).
+Verified with real multi-instance lobbies (see "Multi-instance test harness") at 2/4/6/8/16
+players: lobby join, ready, start, 10+ rounds with ability changes, FFA + teams, mid-match
+leave, back-to-ability-select, real keyboard/mouse player in an extension slot. Per-tick
+simulation checksums identical on every peer; zero simulation exceptions.
 
-Our approach (no vanilla size/shape changes):
-- Keep vanilla 105-byte packet; **append extension chunk** `[0xAA marker][count]` +
-  13 bytes per extra slot (steamId LE, color, team, ab1-3). Host derives extras from
-  `connectedPlayers[3..]`; clients decode in a `SteamSocket.OnMessage` prefix patch
-  (sizes >105 fall through to Host.ReadPacket otherwise — wrong parser).
-- Reimplemented via Harmony prefix-skip: `HostGame`, `HostNextLevel`, `InitNetworkClient`
-  (generalized loops over connectedPlayers + extension table), `ForceStartGame`
-  (builds Player list incl. slots 5..N via the game's own private `InitPlayer`),
-  `SpawnPlayers` (generalized spawn placement: spawn cross x4 + offset waves),
-  `ProcessNetworkPackets` (feeds extras into per-slot queues; `Updater.TickSimulation`
-  prefix dequeues one input per extra slot per tick — same pacing as vanilla quads).
-- `Constants.MAX_PLAYERS` + `killsThisFrame` swapped via reflection at plugin Awake.
-- TeamColors ScriptableObject palettes expanded (clone + golden-ratio hue shift) when
-  shorter than MaxPlayers, so TeamSelector (cycles modulo palette length) can give every
-  player a unique team.
+Cap enforcement points (all in `decompiled/BoplBattle`):
+1. `Constants.MAX_PLAYERS = 4`; `AchievementHandler.killsThisFrame = new int[4]` — swapped by reflection.
+2. `SteamMatchmaking.CreateLobbyAsync(4)` — `ref int __0` prefix (host's *configured* MaxPlayers).
+3. `StartRequestPacket` has fixed p1..p4; 105-byte encoding.
+4. `Host.ProcessNetworkPackets` builds a 4-slot `InputPacketQuad` per tick; `Host.Update`
+   applies p1..p4 then one `Updater.TickSimulation` per dequeued quad.
+5. In-game 6-byte acks carry player id in byte0; `SteamSocket.OnMessage` size-6 branch treats
+   byte0 5/6 as lobby ping/pong → **sync never completes with players 5/6** unless routed.
+6. `ForceLoadNextLevel` re-applies abilities for ids 1..4 only; the host's
+   `OnNextLevelWasSuggested` (unpaused) path skips it entirely (vanilla gap).
+7. Per-player-id sound names: `beamCharge1..4`, `slimeJump1..4`, `slimeLand1..4`. A missing
+   `beamCharge5` makes Beam throw → every peer's sim throws → round aborted.
+8. Joiner default team = first free of 1..3, else 0 (= host's team).
+9. Fixed-size UI: 3 remote CSBox_online, SteamFrame 3 squares/circles/`currentSquareColors`,
+   `CharacterStatsList.winnersOfDraw`.
 
-Known limitations / declared breakage:
-- All players must run the mod (vanilla can't parse extended packets — by design).
-- Replays don't record/restore slots >=5 (vanilla replay path untouched).
-- Local/offline couch play beyond 4 is out of scope (InputSystem has 4 bindings; wire
-  format has 4 slots). Online is 1 player per client.
-- Online char-select screen shows boxes for max 4 remote players (`networkPlayerBoxes`
-  inspector array); slots >=5 play fine but have no box UI (cosmetic, patch later).
-- Matchmaking "LFM" flow inherits Steam lobby capacity → naturally supports the bigger cap.
+Our approach:
+- Wire: vanilla 105 bytes + extension `[0xAA][count]` + 14 bytes/extra
+  (slot, steamId, color, team, ab1-3). Host fixes `Bwf.Extras` (slot → player) ONCE in
+  `HostGame` (from `connectedPlayers[3..]`); `HostNextLevel` only refreshes abilities, never
+  renumbers. A plain 105-byte start packet resets all match state.
+- Lockstep: `InputPatches` keeps a FIFO (`ExtraBuf`) with exactly one `InputPacket[]` per
+  `InputBuffer` quad (incl. the `delayBufferSize` empty pre-roll); `TickSimulation` prefix
+  dequeues one per tick and applies it to players with Id > 4. Local player in slot 5+ feeds
+  its own `sentPacketHistory`. Extras' `targetDelayBufferSize` folded into p1 for the
+  adaptive-delay vote. `Host.Init` postfix clears it.
+- Ack routing for slots 5/6 (`RouteExtraSlotAck`): only when `networkClientHandle` is
+  initialized, active scene build index >= 6 (levels), and sender's SteamId owns that PlayerId.
+  NOTE `GameSession.inMenus` is still TRUE while waiting for sync — don't gate on it.
+- `Host.ReadPacket` guard drops packets whose byte0 matches no client (vanilla credits them to clients[0]).
+- Host re-applies all remote abilities in `HostNextLevel` (both next-level paths covered);
+  `ForceLoadNextLevel` prefix applies extras' abilities on every peer.
+- `AudioPatches`: remap per-player sound ids > 4 onto 1..4.
+- UI: remote boxes laid out inside the vanilla remote band (2 rows above 8 remotes; row 2 must
+  also shift `AnimateInOutUI.originalHeights`, which snaps boxes back on animate-in);
+  SteamFrame squares/circles grown (fresh kick listener per clone — the serialized onClick
+  carries the source index), strip scaled to ~8 squares wide; draw-screen winner slots grown;
+  joiner default team searches the whole expanded palette; test button + F7/F8 disabled when
+  others are in the lobby.
+- `Bwf.MaxPlayers` = max(config, joined lobby's MaxMembers) so a friend set to 8 adapts to a
+  16 lobby. Host publishes `bwf_version` lobby data; clients toast on an explicit mismatch.
 
-Runtime-verification TODO (needs in-game test with >=5 players):
-- TeamColors/PlayerColors/ColorPalette actual lengths (logged on menu load by the mod:
-  `TeamColors 'X': N entries` lines in LogOutput.log).
-- Lobby join past 4, start, spawn positions for 5+, ability select for slots >=5 desync
-  behavior, kicks, next-level flow (`HostNextLevel` reimpl), adaptive delay w/o extras in
-  `previousInputQuad` (vanilla only reads p1..p4 there — extra delay target ignored).
+Known limitations:
+- Everyone needs the same mod version. Replays keep 4 players. Couch play stays at 4.
+- Team-win "WINNERS!!" art shows at most 3 faces (score row shows all).
 
-UI additions (v0.1.1):
-- `CSBox_online.Init` reimplemented: team auto-assign was hardcoded `b < 4`; now cycles the
-  full (expanded) TeamColors palette so slots 5..N get distinct teams.
-- `CharacterSelectHandler_online.Awake` postfix clones `networkPlayerBoxes[0]` (deep hierarchy
-  clone + reflection rewiring of non-serialized refs — `Instantiate` drops private refs like
-  `animateInOut`/`choosingText`/`readyText`) until the array holds MaxPlayers-1 boxes; clones
-  `loadingCircles` in parallel (Update zips the two arrays by index) and lays all boxes out
-  evenly with scale `4/N`. Generic helper `CloneWithRefs` in UIPatches.cs is reusable.
-- `HandleAbilitySelectUI.Init`: separation = base * 3/(N-1), circles scaled by sqrt(3/(N-1)) —
-  keeps the row at vanilla 4-player width for any N.
-- Runtime-tunable: box geometry is scene data (invisible to decompile); the mod logs each
-  box's rect size/anchors/scale to the BepInEx log on entering the char-select scene — tune
-  LayoutBoxes() constants from those numbers after a live test.
+## Multi-instance test harness (outside the repo, `~/bopl_test/`)
 
-v0.2.0 — join fix + in-game UI + solo test harness:
-- **Critical fix**: Harmony prefixes must use `__instance` (or the original method's arg names)
-  for instance injection. A parameter literally named `host`/`self`/`sm`/`gsh` crashes IL emit
-  (`Parameter "X" not found`) and `Harmony.PatchAll` ABORTS at the first failing class — the
-  lobby-capacity patch never applied, so Steam stayed at 4 players. Verify green-light by grepping
-  the host log for `patched class <Name>` (one per patch class) and `lobby capacity 4 -> N`.
-- Per-class patching (Plugin.PatchEverythingIndividually): try/catch each `[HarmonyPatch]` class,
-  log applied/failed, so one bad class can't disable the rest.
-- Teams/colors >4: confirmed handled — TeamColors SO expansion + TeamSelector cycling +
-  CSBox auto-assign fix + SpawnPlayers waves. v0.2.0 adds PlayerColors/ColorPool expansion
-  (material clones, hue-shift on _Color/_BaseColor/_ShadowColor).
-- SteamFrame HUD (lobby avatar squares + spinner circles) cloned to MaxPlayers-1 — vanilla sized
-  3 squares / Image[3] circles and would crash for 4+ remotes.
-- In-game UI: MainMenu overlay (label + cycle button + test button); F7 cycles 4/8/16,
-  F8 launches the fake lobby. Toggling while a lobby is open calls LeaveLobby (recreates with
-  the new capacity — Steam capacity is fixed per lobby).
-- Solo test mode (`TestMode.StartFakeGame`, FakeTestMode flag): builds a fake N-player
-  StartRequestPacket + Extras table on ONE client, runs the REAL pipeline (InitNetworkClient with
-  no peers -> syncs immediately, ticks on forwarded quads; extras get default/idle inputs).
-  BuildStartPacket reads extras from Bwf.Extras while FakeTestMode; HostNextLevel handles it too.
-  Real online resets FakeTestMode (HostGame patch sets it false).
-  Requirements: be in the ONLINE char-select screen (selfRef exists).
-
-UI tuning notes (v0.2.1 runtime findings):
-- 4+ MainMenu components exist per scene → overlays must dedupe (overlayRoot static + Unity
-  destroyed-object null-check handles scene reloads).
-- Log-only messages are useless for UX: TestMode now has an on-screen toast (ScreenSpaceOverlay
-  canvas, DontDestroyOnLoad, auto-hide).
-- Fake-lobby precondition: user must be ON the online char-select screen (selfRef non-null);
-  toast explains it.
-- build.sh deploys to ALL r2modman profiles (yargen was silently missed in 0.2.0).
-
-README note (user expectation):
-- On the online char-select screen, cloned remote boxes stay EMPTY/INVISIBLE until a real remote
-  joins or a fake-lobby test runs. "No visible change" there is expected — the fake-lobby test
-  (on-screen BWF TEST button on that screen, or F8) is the way to SEE >4 players without friends.
-- Keyboard probe: TestMode logs `keyboard probe: ...` once/sec while in menus when the state
-  changes (Keyboard.current, enabled, anyKey activity, device count) — data for diagnosing dead
-  F8. Buttons are the reliable input path.
+- One Steam account can't fill a lobby → gbe_fork (Detanup01/gbe_fork, Windows
+  `steam_api64.dll`) in hardlinked game copies `inst<i>` (own `steam_settings/configs.user.ini`
+  SteamID, own BepInEx), own Proton prefix `pfx<i>` (a shared prefix causes save-file sharing
+  violations INSIDE the simulation). Real install untouched.
+- gbe quirks: `Friend.IsIn(lobby)` is false for emulated members (SteamSocket drops every
+  packet: "Ignored a msg") → autotest-only shim answers from lobby members; simultaneous joins
+  lose member-join events → clients join sequentially.
+- Limits on one desktop: XWayland ~256 X clients and each Wine instance holds ~20 → instances
+  9+ run on a nested `Xwayland :7`. `-batchmode -nographics` halves RAM (~0.45 GB unique vs
+  ~0.8 GB); headless clients spam harmless `CursorUpdater` NREs.
+- `AutoTest.cs` (compiled only with `-p:DefineConstants=BWF_AUTOTEST`; release has none of it),
+  env-configured: host/client role, auto lobby join, ready, start, seeded random input via
+  `Host.CurrentInputAsPacket` postfix, losers change abilities like the real menu
+  (BroadcastNoLongerReady → change → BroadcastLocalPlayerIsLobbyReady), next level, optional
+  leave / back-to-ability-select / manual (real xdotool input on :7), screenshots, and a
+  checksum CSV every 60 ticks (`Updater.ComputeChecksum`). `diffcs.py` compares CSVs.
+- DON'T use the vanilla `checkForDesyncs` checker: host vs client `simulationTicksPassed`
+  are off by one, so it reports false desyncs and ENDS the round.
 
 ## DO / DON'T (verified)
 
-- TBD — add each verified in-game behavior here.
+- DO call public game methods directly; `MethodInfo.Invoke` needs every optional parameter
+  (`EncodeCurrentStartParameters_forReplay` has 3) — a missing one threw on every online start.
+- DO gate in-game network routing on scene build index (>= 6), not `GameSession.inMenus`.
+- DO treat `AnimateInOutUI` resting positions as captured in Awake.
+- DON'T `pkill -f <pattern>` from a shell whose own command line contains the pattern.
+- DON'T compare simulation state after the round is decided: losers' local ability edits run
+  while the sim keeps ticking under the stats screen (vanilla; next level re-inits).
